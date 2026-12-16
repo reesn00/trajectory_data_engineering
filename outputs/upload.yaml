@@ -1,0 +1,14 @@
+schema: 1
+name: scout_ls_upload
+run:
+  batch_id: smoke_20261216_01_ls
+stages:
+- id: ls_upload
+  plugin: evaluation
+  stage: ls_upload
+  params:
+    source: smoke_20261216_01
+    owner: klpc
+    project_id: 1
+    apply: true
+    limit: 1

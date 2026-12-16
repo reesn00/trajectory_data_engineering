@@ -221,3 +221,5 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+outputs/browser.err
+trajectory_pipeline/output/pipeline/
