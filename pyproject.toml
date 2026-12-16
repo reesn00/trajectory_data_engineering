@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trajectory-data-engineering"
+version = "0.1.0"
+description = "Agent 浏览器轨迹采集、样本合成与质量评估管线"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28,<1",
+    "mcp>=1.9,<2",
+    "pydantic>=2.7,<3",
+    "PyYAML>=6,<7",
+]
+
+[dependency-groups]
+dev = [
+    "build>=1.2",
+    "hatchling>=1.27",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.hatch.build]
+include = [
+    "/trajectory_pipeline/**/*.py",
+    "/trajectory_pipeline/orchestration/configs/*.yaml",
+    "/trajectory_pipeline/taskgen/data/tasks.yaml",
+    "/trajectory_pipeline/taskgen/persona/library.yaml",
+    "/trajectory_pipeline/evaluation/scorers/*.md",
+    "/trajectory_pipeline/evaluation/ls_bridge/label_configs/*.xml",
+]
+exclude = ["/trajectory_pipeline/tests", "/trajectory_pipeline/research", "/trajectory_pipeline/output"]
+
+[tool.pytest.ini_options]
+testpaths = ["trajectory_pipeline/tests"]
+markers = ["package: build and verify the source and wheel distributions"]
