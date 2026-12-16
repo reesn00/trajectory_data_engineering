@@ -1,0 +1,15 @@
+schema: 1
+name: review_draft
+run:
+  batch_id: review_draft
+stages:
+  - id: review_export
+    plugin: guardrail_flow
+    stage: review_export
+    params:
+      source: source_batch
+  - id: review_prefill
+    plugin: guardrail_flow
+    stage: review_prefill
+    params:
+      source: source_batch

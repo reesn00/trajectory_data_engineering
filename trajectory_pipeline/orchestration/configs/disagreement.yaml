@@ -1,0 +1,11 @@
+schema: 1
+name: disagreement
+run:
+  batch_id: disagreement
+stages:
+- id: disagreement
+  plugin: evaluation
+  stage: disagreement
+  params:
+    source: source_batch
+    version: 2

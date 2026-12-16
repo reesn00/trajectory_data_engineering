@@ -1,0 +1,10 @@
+schema: 1
+name: golden_from_scout
+run:
+  batch_id: golden_from_scout
+stages:
+- id: from_scout
+  plugin: golden_dataset
+  stage: from_scout
+  params:
+    source: source_batch

@@ -1,0 +1,13 @@
+schema: 1
+name: reflow_apply
+run:
+  batch_id: reflow_apply
+stages:
+- id: reflow_apply
+  plugin: golden_feedback
+  stage: reflow_apply
+  params:
+    source: source_batch
+    version: 2
+    apply: false
+    scope: trajectory

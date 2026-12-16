@@ -1,0 +1,12 @@
+schema: 1
+name: reflow_worksheet
+run:
+  batch_id: reflow_worksheet
+stages:
+- id: reflow_worksheet
+  plugin: golden_feedback
+  stage: reflow_worksheet
+  params:
+    source: source_batch
+    version: 2
+    scope: trajectory

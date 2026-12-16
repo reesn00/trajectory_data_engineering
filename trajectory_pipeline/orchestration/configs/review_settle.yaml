@@ -1,0 +1,11 @@
+schema: 1
+name: review_settle
+run:
+  batch_id: review_settle
+stages:
+  - id: review_settle
+    plugin: guardrail_flow
+    stage: review_settle
+    params:
+      source: source_batch
+      worksheet: review_draft

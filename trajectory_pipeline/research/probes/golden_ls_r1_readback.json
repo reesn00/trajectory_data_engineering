@@ -1,0 +1,475 @@
+{
+  "version": 18,
+  "project_id": 82,
+  "title": "golden-v18-traj",
+  "tasks": 44,
+  "expected_tasks": 44,
+  "predictions": 0,
+  "annotations": 0,
+  "expected_annotations": 0,
+  "annotations_self_reported": 0,
+  "mismatches": [],
+  "label_config": {
+    "ledger_sha": "c4dcb125b052",
+    "local_file": "trajectory_pipeline\\output\\pipeline\\calibration\\v18\\label_config.xml",
+    "local_sha": "",
+    "server_sha": "1c3ca3569ab0",
+    "content_match": false,
+    "note": "LS 存的那份去掉了末尾换行 ⇒ 比内容不比 sha"
+  },
+  "per_task": [
+    {
+      "ls_task_id": 1006,
+      "golden_id": "E001__57bbf995",
+      "sample_id": "E001__57bbf995",
+      "split": "calibration×1　holdout×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1007,
+      "golden_id": "E005__e35b7455",
+      "sample_id": "E005__e35b7455",
+      "split": "calibration×3　holdout×2　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1008,
+      "golden_id": "E006__2729220b",
+      "sample_id": "E006__2729220b",
+      "split": "calibration×2　holdout×4　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1009,
+      "golden_id": "E014__f50809fb",
+      "sample_id": "E014__f50809fb",
+      "split": "calibration×4　holdout×1　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1010,
+      "golden_id": "E017__a2878b23",
+      "sample_id": "E017__a2878b23",
+      "split": "calibration×3　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1011,
+      "golden_id": "E021__129c3fae",
+      "sample_id": "E021__129c3fae",
+      "split": "calibration×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1012,
+      "golden_id": "E021__94a1392f",
+      "sample_id": "E021__94a1392f",
+      "split": "calibration×4　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1013,
+      "golden_id": "E023__4d175424",
+      "sample_id": "E023__4d175424",
+      "split": "calibration×2　holdout×3",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1014,
+      "golden_id": "E023__a6a2ad3e",
+      "sample_id": "E023__a6a2ad3e",
+      "split": "calibration×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1015,
+      "golden_id": "P033__6beb8e05",
+      "sample_id": "P033__6beb8e05",
+      "split": "holdout×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1016,
+      "golden_id": "P033__88d78b22",
+      "sample_id": "P033__88d78b22",
+      "split": "calibration×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1017,
+      "golden_id": "P033__8b4287d0",
+      "sample_id": "P033__8b4287d0",
+      "split": "regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1018,
+      "golden_id": "P033__9491c34b",
+      "sample_id": "P033__9491c34b",
+      "split": "regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1019,
+      "golden_id": "P033__973522fc",
+      "sample_id": "P033__973522fc",
+      "split": "regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1020,
+      "golden_id": "P033__9d005954",
+      "sample_id": "P033__9d005954",
+      "split": "holdout×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1021,
+      "golden_id": "P033__f65b179e",
+      "sample_id": "P033__f65b179e",
+      "split": "regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1022,
+      "golden_id": "T001__67a05faa",
+      "sample_id": "T001__67a05faa",
+      "split": "calibration×10　holdout×6　regression×3",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1023,
+      "golden_id": "T001__ab5b6296",
+      "sample_id": "T001__ab5b6296",
+      "split": "calibration×9　holdout×8　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1024,
+      "golden_id": "T001__d063ddf4",
+      "sample_id": "T001__d063ddf4",
+      "split": "calibration×4　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1025,
+      "golden_id": "T011__443c5ec0",
+      "sample_id": "T011__443c5ec0",
+      "split": "calibration×3　holdout×4　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1026,
+      "golden_id": "T011__d1d70da2",
+      "sample_id": "T011__d1d70da2",
+      "split": "calibration×2　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1027,
+      "golden_id": "T012__8c050356",
+      "sample_id": "T012__8c050356",
+      "split": "calibration×2　holdout×5　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1028,
+      "golden_id": "T013__dade3d10",
+      "sample_id": "T013__dade3d10",
+      "split": "calibration×1　holdout×2　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1029,
+      "golden_id": "T014__acaa3ef1",
+      "sample_id": "T014__acaa3ef1",
+      "split": "calibration×6　holdout×1　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1030,
+      "golden_id": "T018__ad4a6065",
+      "sample_id": "T018__ad4a6065",
+      "split": "calibration×5　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1031,
+      "golden_id": "T024__6240da8e",
+      "sample_id": "T024__6240da8e",
+      "split": "calibration×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1032,
+      "golden_id": "T024__b54092ee",
+      "sample_id": "T024__b54092ee",
+      "split": "calibration×4　holdout×3　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1033,
+      "golden_id": "T025__0d6d185e",
+      "sample_id": "T025__0d6d185e",
+      "split": "calibration×6　holdout×5　regression×3",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1034,
+      "golden_id": "T025__7141c8de",
+      "sample_id": "T025__7141c8de",
+      "split": "calibration×2　holdout×3　regression×3",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1035,
+      "golden_id": "T028__d76e1085",
+      "sample_id": "T028__d76e1085",
+      "split": "calibration×4　holdout×3　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1036,
+      "golden_id": "T029__0a800a3f",
+      "sample_id": "T029__0a800a3f",
+      "split": "calibration×4　holdout×2　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1037,
+      "golden_id": "T031__3af4e21b",
+      "sample_id": "T031__3af4e21b",
+      "split": "calibration×4　holdout×3　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1038,
+      "golden_id": "T031__de0c1df5",
+      "sample_id": "T031__de0c1df5",
+      "split": "calibration×3　holdout×3　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1039,
+      "golden_id": "T033__53ce4b49",
+      "sample_id": "T033__53ce4b49",
+      "split": "calibration×3　holdout×3　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1040,
+      "golden_id": "T035__3ab75598",
+      "sample_id": "T035__3ab75598",
+      "split": "calibration×3　holdout×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1041,
+      "golden_id": "T036__10313caf",
+      "sample_id": "T036__10313caf",
+      "split": "holdout×3　regression×5",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1042,
+      "golden_id": "T037__e33453ed",
+      "sample_id": "T037__e33453ed",
+      "split": "calibration×3　holdout×3　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1043,
+      "golden_id": "T040__7b37c195",
+      "sample_id": "T040__7b37c195",
+      "split": "calibration×2　holdout×3　regression×3",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1044,
+      "golden_id": "T040__c9982a1c",
+      "sample_id": "T040__c9982a1c",
+      "split": "calibration×4　holdout×2　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1045,
+      "golden_id": "T042__292bf1d7",
+      "sample_id": "T042__292bf1d7",
+      "split": "calibration×2　regression×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1046,
+      "golden_id": "T042__df2ee261",
+      "sample_id": "T042__df2ee261",
+      "split": "calibration×2",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1047,
+      "golden_id": "TPIN01__9c38dc2e",
+      "sample_id": "TPIN01__9c38dc2e",
+      "split": "calibration×2　holdout×2　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1048,
+      "golden_id": "TPIN02__1a5e526d",
+      "sample_id": "TPIN02__1a5e526d",
+      "split": "calibration×8　holdout×5　regression×1",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    },
+    {
+      "ls_task_id": 1049,
+      "golden_id": "TPIN02__1cf5deca",
+      "sample_id": "TPIN02__1cf5deca",
+      "split": "calibration×6　holdout×3　regression×4",
+      "missing_blocks": [],
+      "scene_status": "located",
+      "predictions": 0,
+      "total_annotations": 0
+    }
+  ],
+  "per_annotation": [],
+  "checks": {
+    "任务条数": true,
+    "九条区块齐全": true,
+    "LS 端 label_config 内容一致": false,
+    "留底文件 sha 与台账一致": false,
+    "一条 prediction 都没有": true,
+    "人工标注条数与期望一致": true,
+    "LS 自称的标注条数与读到的一致": true,
+    "每条标注都配得回它的 task": true,
+    "每条标注都有复核人身份": true,
+    "两个端点没有对不上账": true
+  }
+}

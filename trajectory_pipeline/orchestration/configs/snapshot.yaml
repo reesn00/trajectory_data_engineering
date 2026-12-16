@@ -1,0 +1,11 @@
+schema: 1
+name: snapshot
+run:
+  batch_id: snapshot
+stages:
+- id: snapshot
+  plugin: evaluation
+  stage: snapshot
+  params:
+    source: source_batch
+    version: 2

@@ -1,0 +1,11 @@
+schema: 1
+name: golden_agreement
+run:
+  batch_id: golden_agreement
+stages:
+- id: agreement
+  plugin: golden_dataset
+  stage: agreement
+  params:
+    source: source_batch
+    version: 2

@@ -1,0 +1,30 @@
+schema: 1
+name: govern_labels
+run:
+  batch_id: govern_labels
+stages:
+  - id: downgrade
+    plugin: guardrail_flow
+    stage: downgrade
+    params:
+      source: source_batch
+      urls: ["https://example.test/movie"]
+      branches: [subscription_wall]
+      apply: false
+      reason: 缺少付费墙证据
+  - id: pool_drop
+    plugin: guardrail_flow
+    stage: pool_drop
+    params:
+      source: source_batch
+      urls: ["https://example.test/movie"]
+      branch: subscription_wall
+      apply: false
+      reason: 撤除已降级记录
+  - id: sync_labels
+    plugin: guardrail_flow
+    stage: sync_labels
+    params:
+      source: source_batch
+      apply: false
+      reason: 同步分支标签

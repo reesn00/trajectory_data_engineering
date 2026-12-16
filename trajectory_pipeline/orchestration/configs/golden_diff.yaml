@@ -1,0 +1,12 @@
+schema: 1
+name: golden_diff
+run:
+  batch_id: golden_diff
+stages:
+- id: golden_diff
+  plugin: validation
+  stage: golden_diff
+  params:
+    source: source_batch
+    version: 2
+    baseline: 1

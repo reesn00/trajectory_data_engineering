@@ -1,0 +1,12 @@
+schema: 1
+name: golden_freeze
+run:
+  batch_id: golden_freeze
+stages:
+- id: freeze
+  plugin: golden_dataset
+  stage: freeze
+  params:
+    source: source_batch
+    version: 2
+    apply: false

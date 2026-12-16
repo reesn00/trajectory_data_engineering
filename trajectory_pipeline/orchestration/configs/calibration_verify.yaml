@@ -1,0 +1,12 @@
+schema: 1
+name: calibration_verify
+run:
+  batch_id: calibration_verify
+stages:
+- id: calibration_verify
+  plugin: validation
+  stage: calibration_verify
+  params:
+    source: source_batch
+    version: 2
+    baseline: 1

@@ -1,0 +1,11 @@
+schema: 1
+name: batch_asserts
+run:
+  batch_id: batch_asserts
+stages:
+- id: batch_asserts
+  plugin: evaluation
+  stage: batch_asserts
+  params:
+    source: source_batch
+    version: 2

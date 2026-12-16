@@ -1,0 +1,11 @@
+schema: 1
+name: validate_drivers
+run:
+  batch_id: validate_drivers
+stages:
+  - id: compare_drivers
+    plugin: validation
+    stage: compare_drivers
+    params:
+      source: source_batch
+      other: comparison_batch

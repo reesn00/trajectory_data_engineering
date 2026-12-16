@@ -1,0 +1,12 @@
+schema: 1
+name: rubric_changelog_audit
+run:
+  batch_id: rubric_changelog_audit
+stages:
+- id: rubric_changelog_audit
+  plugin: golden_feedback
+  stage: rubric_changelog_audit
+  params:
+    source: source_batch
+    version: 2
+    baseline: 1

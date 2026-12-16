@@ -1,0 +1,12 @@
+schema: 1
+name: govern_pool_add
+run:
+  batch_id: govern_pool_add
+stages:
+  - id: pool_add
+    plugin: guardrail_flow
+    stage: pool_add
+    params:
+      source: source_batch
+      apply: false
+      reason: 复核后按写入规则补池

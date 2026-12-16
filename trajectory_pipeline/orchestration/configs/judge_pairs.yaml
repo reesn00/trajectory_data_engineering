@@ -1,0 +1,11 @@
+schema: 1
+name: judge_pairs
+run:
+  batch_id: judge_pairs
+stages:
+- id: judge_pairs
+  plugin: evaluation
+  stage: judge_pairs
+  params:
+    source: source_batch
+    version: 2

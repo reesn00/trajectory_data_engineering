@@ -1,0 +1,11 @@
+schema: 1
+name: d10_readout
+run:
+  batch_id: d10_readout
+stages:
+- id: d10_readout
+  plugin: evaluation
+  stage: d10_readout
+  params:
+    source: source_batch
+    version: 2

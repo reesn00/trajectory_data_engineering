@@ -1,0 +1,10 @@
+schema: 1
+name: golden_overlay_scout
+run:
+  batch_id: golden_overlay_scout
+stages:
+- id: overlay_scout
+  plugin: golden_dataset
+  stage: overlay_scout
+  params:
+    source: source_batch

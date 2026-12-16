@@ -1,0 +1,14 @@
+schema: 1
+name: golden_ls_init_project
+run:
+  batch_id: golden_ls_init_project
+stages:
+- id: ls_init_project
+  plugin: golden_dataset
+  stage: ls_init_project
+  params:
+    source: source_batch
+    version: 2
+    owner: project_owner
+    apply: false
+    scope: trajectory

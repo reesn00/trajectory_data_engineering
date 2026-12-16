@@ -1,0 +1,11 @@
+schema: 1
+name: goldwork_worksheet
+run:
+  batch_id: goldwork_worksheet
+stages:
+- id: goldwork_worksheet
+  plugin: golden_feedback
+  stage: goldwork_worksheet
+  params:
+    source: source_batch
+    version: 2

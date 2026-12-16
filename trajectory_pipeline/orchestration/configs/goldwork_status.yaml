@@ -1,0 +1,11 @@
+schema: 1
+name: goldwork_status
+run:
+  batch_id: goldwork_status
+stages:
+- id: goldwork_status
+  plugin: golden_feedback
+  stage: goldwork_status
+  params:
+    source: source_batch
+    version: 2

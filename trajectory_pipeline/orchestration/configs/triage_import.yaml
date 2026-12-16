@@ -1,0 +1,12 @@
+schema: 1
+name: triage_import
+run:
+  batch_id: triage_import
+stages:
+- id: triage_import
+  plugin: golden_feedback
+  stage: triage_import
+  params:
+    source: source_batch
+    version: 2
+    apply: false

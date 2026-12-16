@@ -1,0 +1,14 @@
+schema: 1
+name: scout_ls_refresh
+run:
+  batch_id: scout_ls_refresh
+stages:
+- id: ls_refresh
+  plugin: evaluation
+  stage: ls_refresh
+  params:
+    source: source_batch
+    owner: project_owner
+    project_id: 1
+    apply: false
+    limit: 1

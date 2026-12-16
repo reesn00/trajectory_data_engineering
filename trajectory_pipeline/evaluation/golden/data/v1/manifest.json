@@ -1,0 +1,116 @@
+{
+ "schema_version": "1",
+ "label_schema_version": "3",
+ "rubric_version": "1.6",
+ "evaluator_version": "23eb50bf56c0",
+ "scorer_fingerprint": "code:0c85790bf40e|llm:23eb50bf56c0",
+ "holdout_runs": 0,
+ "version": 1,
+ "frozen_at": "2026-12-13T05:18:44+00:00",
+ "seed": 42,
+ "counts": {
+  "candidates": 7,
+  "annotated": 43,
+  "site": 43,
+  "trajectory": 0,
+  "calibration": 28,
+  "regression": 0,
+  "holdout": 15,
+  "trajectories": 7
+ },
+ "dataset": {
+  "unit": "trajectory",
+  "file": "trajectories.jsonl",
+  "measurement_unit": "site",
+  "enabled": true,
+  "source": {
+   "mode": "live_candidates",
+   "source_trajectories": "",
+   "source_trajectories_sha256": "",
+   "live_candidates": "C:\\Users\\klpc\\workspace\\code\\items\\simulation_controller\\trajectory_pipeline\\evaluation\\golden\\data\\candidates.jsonl",
+   "live_candidates_sha256": "a102e12902d372465ab685b465aefab174aaf47ae8e4bb276e8acde364f218b7",
+   "live_annotations": "C:\\Users\\klpc\\workspace\\code\\items\\simulation_controller\\trajectory_pipeline\\evaluation\\golden\\data\\annotations.jsonl",
+   "live_annotations_sha256": "bb56a99fc16876b5dbf63e1685cda55bf7e92197a0df520d297f807fc0e4c6c2"
+  },
+  "build": {
+   "trajectories": 7,
+   "site_rows": 43,
+   "skipped_placeholders": 0,
+   "skipped_groups_without_archive": [],
+   "missing_candidates": [],
+   "headline_outside_frozen": [],
+   "sources": {
+    "templates": 0,
+    "trajectory_candidates": 7
+   }
+  },
+  "consistency": {
+   "trajectories": 7,
+   "headline_unresolved": [],
+   "ok": true
+  },
+  "note": "一条轨迹一行；站点级明细在 site_outcomes[] 里，每条带自己的 split。三档切分文件仍是**站点级**——D-10 的测量单元是站点，分母不变（实测 33/50 条轨迹的站点跨着三档，按轨迹重切会把分母整个换掉，而那是绑定口径）。enabled=false = 没有任何轨迹级来源，本次不写该文件。"
+ },
+ "split": {
+  "target_calibration": 0.65,
+  "calibration_ratio": 0.6512,
+  "pool_ratio": 0.6512,
+  "regression_ratio": 0.0,
+  "holdout_ratio": 0.3488,
+  "pp_diff_from_target": 0.0012,
+  "headline_split": "calibration",
+  "regression_size": 0,
+  "regression_seed": 20261022,
+  "regression_fingerprint": ""
+ },
+ "derived_from": {},
+ "score_refresh": {
+  "enabled": false
+ },
+ "gold_refresh": {
+  "enabled": false
+ },
+ "label_refresh": {
+  "enabled": false
+ },
+ "surface_refresh": {
+  "enabled": false
+ },
+ "code_refresh": {
+  "enabled": false
+ },
+ "id_migration": {
+  "enabled": false
+ },
+ "label_backfill": {
+  "enabled": false
+ },
+ "access_surface": {
+  "by_surface": {
+   "camofox-plain": 43
+  },
+  "declared": 43,
+  "unrecorded": 0
+ },
+ "thresholds": {
+  "d10_min_agreement": 0.8,
+  "retest_interval_days": 14,
+  "retest_fraction": [
+   0.2,
+   0.3
+  ]
+ },
+ "source_files": {
+  "candidates": "candidates.jsonl",
+  "annotations": "annotations.jsonl"
+ },
+ "by_label": {
+  "unresolved": 17,
+  "not_play_site": 10,
+  "blocked": 8,
+  "success": 5,
+  "broken": 1,
+  "player_unverified": 1,
+  "subscription_wall": 1
+ }
+}

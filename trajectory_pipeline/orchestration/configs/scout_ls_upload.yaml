@@ -1,0 +1,14 @@
+schema: 1
+name: scout_ls_upload
+run:
+  batch_id: scout_ls_upload
+stages:
+- id: ls_upload
+  plugin: evaluation
+  stage: ls_upload
+  params:
+    source: source_batch
+    owner: project_owner
+    project_id: 1
+    apply: false
+    limit: 1

@@ -1,0 +1,14 @@
+schema: 1
+name: regenerate
+run:
+  batch_id: regenerate
+stages:
+  - id: rationale_regen
+    plugin: trajectory_synthesis
+    stage: rationale_regen
+    params:
+      source: source_batch
+      only_old: true
+      max_calls: 50
+      apply: false
+      reason: 补齐历史理由

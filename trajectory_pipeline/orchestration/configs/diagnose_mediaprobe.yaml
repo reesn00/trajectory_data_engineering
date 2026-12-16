@@ -1,0 +1,13 @@
+schema: 1
+name: diagnose_mediaprobe
+run:
+  batch_id: diagnose_mediaprobe
+stages:
+  - id: mediaprobe
+    plugin: task_execution
+    stage: mediaprobe
+    params:
+      source: source_batch
+      task_id: T001
+      title: 示例影片
+      limit: 1

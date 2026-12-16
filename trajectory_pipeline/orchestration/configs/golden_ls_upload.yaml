@@ -1,0 +1,15 @@
+schema: 1
+name: golden_ls_upload
+run:
+  batch_id: golden_ls_upload
+stages:
+- id: ls_upload
+  plugin: golden_dataset
+  stage: ls_upload
+  params:
+    source: source_batch
+    version: 2
+    owner: project_owner
+    project_id: 1
+    apply: false
+    scope: trajectory

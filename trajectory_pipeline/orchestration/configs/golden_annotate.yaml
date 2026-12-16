@@ -1,0 +1,11 @@
+schema: 1
+name: golden_annotate
+run:
+  batch_id: golden_annotate
+stages:
+- id: annotate
+  plugin: golden_dataset
+  stage: annotate
+  params:
+    source: source_batch
+    apply: false

@@ -1,0 +1,10 @@
+schema: 1
+name: golden_consistency
+run:
+  batch_id: golden_consistency
+stages:
+- id: golden_consistency
+  plugin: validation
+  stage: golden_consistency
+  params:
+    source: source_batch

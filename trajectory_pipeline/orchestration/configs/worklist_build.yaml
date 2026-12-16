@@ -1,0 +1,11 @@
+schema: 1
+name: worklist_build
+run:
+  batch_id: worklist_build
+stages:
+- id: worklist_build
+  plugin: golden_feedback
+  stage: worklist_build
+  params:
+    source: source_batch
+    version: 2

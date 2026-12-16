@@ -1,0 +1,11 @@
+schema: 1
+name: triage_check
+run:
+  batch_id: triage_check
+stages:
+- id: triage_check
+  plugin: golden_feedback
+  stage: triage_check
+  params:
+    source: source_batch
+    version: 2

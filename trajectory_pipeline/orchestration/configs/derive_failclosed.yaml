@@ -1,0 +1,10 @@
+schema: 1
+name: derive_failclosed
+run:
+  batch_id: derive_failclosed
+stages:
+  - id: failclosed
+    plugin: trajectory_synthesis
+    stage: failclosed
+    params:
+      source: source_batch

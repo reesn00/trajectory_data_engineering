@@ -1,0 +1,13 @@
+schema: 1
+name: ls_export_annotations
+run:
+  batch_id: ls_export_annotations
+stages:
+- id: ls_export_annotations
+  plugin: golden_feedback
+  stage: ls_export_annotations
+  params:
+    source: source_batch
+    version: 2
+    project_id: 1
+    scope: trajectory

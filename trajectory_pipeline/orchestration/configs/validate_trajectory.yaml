@@ -1,0 +1,12 @@
+schema: 1
+name: validate_trajectory
+run:
+  batch_id: validate_trajectory
+stages:
+  - id: trajectory_contract
+    plugin: validation
+    stage: trajectory_contract
+    params:
+      source: source_batch
+      format: views
+      onsite: false

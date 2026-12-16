@@ -1,0 +1,13 @@
+schema: 1
+name: review_apply
+run:
+  batch_id: review_apply
+stages:
+  - id: review_apply
+    plugin: guardrail_flow
+    stage: review_apply
+    params:
+      source: source_batch
+      worksheet: review_settle
+      apply: false
+      reason: 逐档人工复核

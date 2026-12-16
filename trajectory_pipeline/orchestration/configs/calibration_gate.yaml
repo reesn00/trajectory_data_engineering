@@ -1,0 +1,12 @@
+schema: 1
+name: calibration_gate
+run:
+  batch_id: calibration_gate
+stages:
+- id: calibration_gate
+  plugin: validation
+  stage: calibration_gate
+  params:
+    source: source_batch
+    version: 2
+    baseline: 1

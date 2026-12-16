@@ -1,0 +1,12 @@
+schema: 1
+name: d10_judge
+run:
+  batch_id: d10_judge
+stages:
+- id: d10_judge
+  plugin: evaluation
+  stage: d10_judge
+  params:
+    source: source_batch
+    version: 2
+    limit: 1

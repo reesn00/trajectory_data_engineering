@@ -1,0 +1,11 @@
+schema: 1
+name: triggers
+run:
+  batch_id: triggers
+stages:
+- id: triggers
+  plugin: evaluation
+  stage: triggers
+  params:
+    source: source_batch
+    version: 2

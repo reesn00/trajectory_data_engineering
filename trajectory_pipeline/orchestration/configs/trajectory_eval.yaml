@@ -1,0 +1,10 @@
+schema: 1
+name: trajectory_eval
+run:
+  batch_id: trajectory_eval
+stages:
+- id: trajectory_eval
+  plugin: evaluation
+  stage: trajectory_eval
+  params:
+    source: source_batch

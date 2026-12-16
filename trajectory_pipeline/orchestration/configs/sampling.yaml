@@ -1,0 +1,11 @@
+schema: 1
+name: sampling
+run:
+  batch_id: sampling
+stages:
+- id: sampling
+  plugin: evaluation
+  stage: sampling
+  params:
+    source: source_batch
+    version: 2

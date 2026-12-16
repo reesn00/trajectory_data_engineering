@@ -1,0 +1,11 @@
+schema: 1
+name: validate_replay
+run:
+  batch_id: validate_replay
+stages:
+  - id: perception_replay
+    plugin: validation
+    stage: perception_replay
+    params:
+      source: source_batch
+      perceptor: rule

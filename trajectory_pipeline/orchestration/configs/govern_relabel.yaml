@@ -1,0 +1,14 @@
+schema: 1
+name: govern_relabel
+run:
+  batch_id: govern_relabel
+stages:
+  - id: relabel
+    plugin: guardrail_flow
+    stage: relabel
+    params:
+      source: source_batch
+      urls: ["https://example.test/movie"]
+      to_branch: broken
+      apply: false
+      reason: 复核播放页

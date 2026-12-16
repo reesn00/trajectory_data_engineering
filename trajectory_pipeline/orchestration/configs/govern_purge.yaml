@@ -1,0 +1,13 @@
+schema: 1
+name: govern_purge
+run:
+  batch_id: govern_purge
+stages:
+  - id: purge_run
+    plugin: guardrail_flow
+    stage: purge_run
+    params:
+      source: source_batch
+      run_id: example_run
+      apply: false
+      reason: 清理错误任务

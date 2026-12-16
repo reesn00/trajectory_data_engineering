@@ -1,0 +1,11 @@
+schema: 1
+name: golden_provenance
+run:
+  batch_id: golden_provenance
+stages:
+- id: golden_provenance
+  plugin: validation
+  stage: golden_provenance
+  params:
+    source: source_batch
+    version: 2

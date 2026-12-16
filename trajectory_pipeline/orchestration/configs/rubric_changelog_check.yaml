@@ -1,0 +1,11 @@
+schema: 1
+name: rubric_changelog_check
+run:
+  batch_id: rubric_changelog_check
+stages:
+- id: rubric_changelog_check
+  plugin: golden_feedback
+  stage: rubric_changelog_check
+  params:
+    source: source_batch
+    verify_cards: false

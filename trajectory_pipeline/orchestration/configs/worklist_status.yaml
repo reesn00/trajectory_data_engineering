@@ -1,0 +1,11 @@
+schema: 1
+name: worklist_status
+run:
+  batch_id: worklist_status
+stages:
+- id: worklist_status
+  plugin: golden_feedback
+  stage: worklist_status
+  params:
+    source: source_batch
+    version: 2
