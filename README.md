@@ -89,4 +89,4 @@ python -m build --no-isolation
 
 运行时依赖为 HTTPX、MCP、Pydantic 和 PyYAML。开发组包含 pytest、pytest-asyncio、build 和 Hatchling。发布包只包含运行代码、编排配置、任务和画像库、评分标准及标注模板。研究脚本、测试、黄金集数据和运行输出留在源码工作区。
 
-包内统一使用 `trajectory_pipeline` 包路径，外部系统通过 MCP 或 HTTP 对接。扩展阶段时同步检查[阶段注册表](trajectory_pipeline/orchestration/registry.py)、[插件实现](trajectory_pipeline/orchestration/plugins/)和示例配置。详见[架构总览](trajectory_pipeline/docs/01-架构总览.md)和[插件化编排层方案](trajectory_pipeline/docs/02-插件化编排层方案.md)。
+包内统一使用 `trajectory_pipeline` 包路径，外部系统通过 MCP 或 HTTP 对接。扩展阶段时同步检查[阶段注册表](trajectory_pipeline/orchestration/registry.py)、[插件实现](trajectory_pipeline/orchestration/plugins/)和示例配置。详见[架构总览](trajectory_pipeline/docs/架构总览.md)和[系统变量](trajectory_pipeline/docs/系统变量.md)。
