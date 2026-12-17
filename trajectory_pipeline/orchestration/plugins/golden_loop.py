@@ -1,4 +1,7 @@
 """Adapters for golden, feedback, calibration and validation services."""
+from contextlib import nullcontext
+
+from trajectory_pipeline.evaluation import judge_backend
 from trajectory_pipeline.evaluation.batch import report as batch
 from trajectory_pipeline.evaluation.calibration import (
     d10_judge, d10_readout, disagreement, gate, goldwork, judge_pairs, sampling,
@@ -93,14 +96,25 @@ def run(step, root, inbox, data):
     if name.startswith("reflow_"):
         return reflow_stage(name, p, gold, feedback, inbox)
     if name == "trajectory_eval":
-        loaded = (inputs.load_records(data / "records.jsonl") if p["format"] == "records"
-                  else inputs.load_views(data / "views", data))
+        from trajectory_pipeline.evaluation.trajectory_eval.native import evaluate_paths
+        from trajectory_pipeline.synthesis import selected_paths
+
+        folder = data / "native" if p["format"] == "native" else data
+        loaded = (inputs.load_views(data / "views", data) if p["format"] == "views"
+                  else inputs.load_records(folder / "records.jsonl"))
         ids = [r["trajectory_id"] for r in loaded.records]
         if not ids or not all(ids) or len(ids) != len(set(ids)):
             raise ValueError("Duplicate or missing trajectories")
         labels = inbox / "gold.json"
-        payload = bridge.evaluate_trajectories(loaded.records, gold=inputs.load_gold(
-            labels if labels.exists() else None)).to_json()
+        reference = inputs.load_gold(labels if labels.exists() else None)
+        with judge_backend.required_judge() if p.get("use_judge") else nullcontext() as client:
+            if p["format"] == "native":
+                evaluation = evaluate_paths(selected_paths(data), records=loaded.records,
+                                            gold=reference, llm_client=client)
+            else:
+                evaluation = bridge.evaluate_trajectories(loaded.records, gold=reference,
+                                                          llm_client=client)
+        payload = evaluation.to_json()
         save(result, payload)
         decision = payload["release_decision"]["decision"]
         return 1 if decision == report.DECISION_PAUSE else 2 if decision == report.DECISION_INSUFFICIENT else 0

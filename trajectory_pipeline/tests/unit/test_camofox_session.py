@@ -588,13 +588,17 @@ class Test生命周期:
             assert session.readings.get("mcp_server")
         assert fake_mcp.client.exited == 1
 
-    async def test_凭据靠继承不靠显式传(self, fake_mcp: _FakeMcpFactory) -> None:
-        """``env=None`` ⇒ 子进程**继承**本进程环境，
-        于是 ``CAMOFOX_ACCESS_KEY`` / ``CAMOFOX_API_KEY`` 天然到位，
-        而本模块**一个字节都不经手**。"""
-        await CamofoxSession.launch(exe=sys.executable)
-        assert fake_mcp.client.env is None
-        assert fake_mcp.client.args == ()
+    async def test_mcp_endpoint_and_key_scope(self, fake_mcp: _FakeMcpFactory, monkeypatch) -> None:
+        url = "http://127.0.0.1:19387"
+        monkeypatch.setenv("CAMOFOX_BASE_URL", url)
+        monkeypatch.setenv("CAMOFOX_ACCESS_KEY", "access")
+        monkeypatch.setenv("CAMOFOX_API_KEY", "cookie")
+        async with await CamofoxSession.launch(exe=sys.executable):
+            assert fake_mcp.client.env == {"CAMOFOX_BASE_URL": url, "CAMOFOX_ACCESS_KEY": "access"}
+            assert fake_mcp.client.args == ()
+        other = "http://localhost:19388"
+        async with await CamofoxSession.launch(exe=sys.executable, base_url=other):
+            assert fake_mcp.client.env == {"CAMOFOX_BASE_URL": other}
 
 
 # ─────────────── 会话收尾：页必须真被关掉（all80 事故 P0-2）───────────────

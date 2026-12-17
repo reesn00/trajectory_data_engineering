@@ -1,0 +1,96 @@
+{
+ "collection": {
+  "batch_id": "real13",
+  "planned": 2,
+  "started": 2,
+  "scope": "planned_tasks",
+  "states": {
+   "complete": 2
+  },
+  "workers": 2,
+  "peak_active": 2,
+  "launch_failures": {},
+  "problems": []
+ },
+ "problems": [
+  "unverified_playback",
+  "business_failure",
+  "rejected_nodes",
+  "no_training_data"
+ ],
+ "execution_acceptance": "failed",
+ "quality_decision": "pause",
+ "successful_runs": 0,
+ "training": 0,
+ "rejected": 2,
+ "execution": {
+  "elapsed_ms": 62336,
+  "requests": 5,
+  "prompt_tokens": 17447,
+  "completion_tokens": 404,
+  "latency_ms": 13282,
+  "wait_ms": 12441,
+  "polls": 5,
+  "recoveries": 0,
+  "failures": {
+   "partial_free": 1,
+   "offer_unverified": 1
+  }
+ },
+ "transitions": {},
+ "runs": [
+  {
+   "source": "E001__13ca9782.json",
+   "task_id": "E001",
+   "run_id": "13ca9782",
+   "verified_targets": 0,
+   "business_success": false,
+   "task_branch": "partial_free",
+   "training": 0,
+   "rejected": 1,
+   "failures": {
+    "partial_free": 1
+   }
+  },
+  {
+   "source": "T012__680f0e03.json",
+   "task_id": "T012",
+   "run_id": "680f0e03",
+   "verified_targets": 0,
+   "business_success": false,
+   "task_branch": "unresolved",
+   "training": 0,
+   "rejected": 1,
+   "failures": {
+    "offer_unverified": 1
+   }
+  }
+ ],
+ "targets": [
+  {
+   "source": "E001__13ca9782.json",
+   "trajectory_id": "d8d0c17c2ffa4b7da4195c9f0951a1af",
+   "task_id": "E001",
+   "run_id": "13ca9782",
+   "media_tracking": true,
+   "media_proof": false,
+   "playback": null,
+   "wait_ms": 2308,
+   "polls": 1,
+   "rejection": "visit_rejected"
+  },
+  {
+   "source": "T012__680f0e03.json",
+   "trajectory_id": "b4225b6f18444f8a87b8ee354fe14a2f",
+   "task_id": "T012",
+   "run_id": "680f0e03",
+   "media_tracking": false,
+   "media_proof": false,
+   "playback": null,
+   "wait_ms": 10133,
+   "polls": 4,
+   "rejection": "visit_rejected"
+  }
+ ],
+ "export": "projected_only"
+}

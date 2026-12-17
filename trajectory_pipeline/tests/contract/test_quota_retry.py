@@ -53,7 +53,7 @@ def test_thresholds_count_union_once():
 @pytest.mark.asyncio
 async def test_repair_only_failed_groups(delivery, monkeypatch):
     _, calls = delivery
-    cfg = config.load("collect_delivery")
+    cfg = config.load("scripted_delivery")
     cfg.stages[0].params["n"] = 2
     plan = planner.plan(cfg)
     good = refiner.refine_body
@@ -87,7 +87,7 @@ async def test_repair_only_failed_groups(delivery, monkeypatch):
 @pytest.mark.asyncio
 async def test_d2_retry_preserves_scored_units_and_checks_receipt(delivery, monkeypatch):
     _, calls = delivery
-    cfg = config.load("collect_delivery")
+    cfg = config.load("scripted_delivery")
     cfg.stages[0].params["n"] = 2
     plan = planner.plan(cfg)
     seen = []
@@ -176,7 +176,7 @@ async def test_retry_partial_fallback_and_chain_failed_retries(delivery, monkeyp
 @pytest.mark.parametrize("param,value", [("max_failure_rate", -0.01), ("max_degraded_rate", 1.1),
                                           ("max_failure_rate", True)])
 def test_gate_options_are_strict(param, value):
-    cfg = config.load("collect_delivery")
+    cfg = config.load("scripted_delivery")
     cfg.stages[5].params[param] = value
     with pytest.raises(ValueError):
         planner.plan(cfg)

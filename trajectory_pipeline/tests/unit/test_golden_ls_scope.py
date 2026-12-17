@@ -176,8 +176,14 @@ class TestPendingIsScopeAware:
 class TestLabelConfig:
     def test_站点级的指纹与历史档一致(self) -> None:
         """v14/v15 的 sha 记在台账里 ⇒ 改一个字就「配置漂了」。"""
-        xml = lc_mod.render_label_config(scope=scope_mod.SCOPE_SITE)
+        from trajectory_pipeline.evaluation.golden.builder import LABEL_UNIVERSES
+        from trajectory_pipeline.executor.branches import BRANCH_LABELS
+
+        v3 = {k: v for k, v in BRANCH_LABELS.items() if k in LABEL_UNIVERSES["3"]}
+        xml = lc_mod.render_label_config(scope=scope_mod.SCOPE_SITE, branches=v3)
         assert lc_mod.label_config_sha(xml) == "376f822addb1"
+        current = lc_mod.render_label_config(scope=scope_mod.SCOPE_SITE)
+        assert lc_mod.label_config_sha(current) == "0840f7d57bd9"
 
     def test_轨迹级另出一份且页眉写明是轨迹(self) -> None:
         site = lc_mod.render_label_config(scope=scope_mod.SCOPE_SITE)

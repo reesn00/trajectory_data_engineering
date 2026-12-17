@@ -76,7 +76,14 @@ def plan(config: Config) -> Plan:
             params = spec.params_schema.model_validate(params).model_dump()
         except ValidationError as exc:
             raise ValueError(f"{row.id}: 参数名、类型或范围错误") from exc
-        # Older plans had no scheduling override. Preserve their identity and receipts.
+        if spec.stage == "run" and params.get("workers") == 1:
+            params.pop("workers")
+        if spec.stage == "run" and params.get("hermes_usd_per_million") is None:
+            params.pop("hermes_usd_per_million", None)
+        if spec.stage == "run" and params["executor_mode"] == "agent":
+            params["agent_runtime"] = "hermes"
+        if spec.plugin == "task_execution" and params.get("hermes_target_hosts") is None:
+            params.pop("hermes_target_hosts", None)
         if spec.stage == "refine":
             for key in ("workers", "max_failure_rate", "max_degraded_rate"):
                 if key not in row.params:
@@ -109,6 +116,19 @@ def plan(config: Config) -> Plan:
             raise ValueError("计划必须在预检前生成")
         steps[check.id] = replace(check, params=target.params, inputs=target.inputs,
                                   needs=tuple(dict.fromkeys((*check.needs, owner))))
+        native = target.params["executor_mode"] == "agent"
+        if not native and target.params.get("workers", 1) != 1:
+            raise ValueError("采集并发只支持 Hermes")
+        if native and target.params["driver"] != "camofox":
+            raise ValueError("Hermes 需要 camofox")
+        if not native and target.params.get("hermes_target_hosts"):
+            raise ValueError("hermes_target_hosts 需要 agent 模式和 build_native")
+        if native and {"build_samples", "task_view", "refine"}.intersection(producers):
+            raise ValueError("Hermes 采集请使用 build_native 导出")
+        if not native and "build_native" in producers:
+            raise ValueError("build_native 需要 Hermes 采集")
+    if "native_audit" in producers:
+        return Plan(run.batch_id, layout, tuple(steps.values()), "native_delivery")
     delivery = "scout_run" in producers
     if delivery and any(s.stage not in producers or not steps[producers[s.stage]].enabled
                         for s in DELIVERY_SPECS):

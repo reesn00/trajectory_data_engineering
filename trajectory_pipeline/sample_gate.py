@@ -68,6 +68,14 @@ def search_not_decided_reason(archive: Mapping[str, Any]) -> str | None:
     return None
 
 
+def has_native(archive: Mapping[str, Any]) -> bool:
+    cfg = archive.get("run_config") or {}
+    return (cfg.get("target_runtime") == "hermes"
+            or cfg.get("intermediate_runtime") == "hermes"
+            or any(isinstance(node, dict) and "hermes_trace" in node
+                   for key in ("intermediates", "visits") for node in archive.get(key) or ()))
+
+
 def sample_blocked_reason(archive: Mapping[str, Any]) -> str | None:
     """这份存档**切不出样本**的原因（``None`` = 能切出）。
 
@@ -77,7 +85,7 @@ def sample_blocked_reason(archive: Mapping[str, Any]) -> str | None:
     消费。**两边各写一份就会漂**——漂出来的表现是「交付目录里的东西比
     训练集多」，而报告上看不出任何异常。
 
-    三个档（**都是正常形态，不是错误**）：
+    原生节点单独交给 build_native，旧视图跳过整份混合存档。旧档另有三个正常跳过条件：
 
     1. **判分不可信**（``judgement_trustworthy is False``，H-31）：
        判断点全程 fail-closed ⇒ 切出来的分支**不是站点的性质**，是「判不出来」
@@ -92,4 +100,6 @@ def sample_blocked_reason(archive: Mapping[str, Any]) -> str | None:
     """
     if archive.get("judgement_trustworthy") is False:
         return "判分不可信：LLM 熔断，H-31——不进训练集"
+    if has_native(archive):
+        return "Hermes 存档请使用 build_native，禁止从脚本步骤重建对话"
     return search_not_decided_reason(archive)

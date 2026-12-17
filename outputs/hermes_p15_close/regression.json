@@ -1,0 +1,77 @@
+{
+ "sites": 7,
+ "cases": [
+  {
+   "scope": "hermes_archive",
+   "task": "E002",
+   "batch": "real06",
+   "host": "www.iqiyi.com",
+   "decision": "evidence_insufficient",
+   "pool": false,
+   "training": false
+  },
+  {
+   "scope": "hermes_archive",
+   "task": "T001",
+   "batch": "real06",
+   "host": "tv.cctv.com",
+   "decision": "verified",
+   "pool": false,
+   "training": true
+  },
+  {
+   "scope": "hermes_archive",
+   "task": "E002",
+   "batch": "real10",
+   "host": "www.iqiyi.com",
+   "decision": "verified",
+   "pool": false,
+   "training": true
+  },
+  {
+   "scope": "hermes_archive",
+   "task": "E001",
+   "batch": "real13",
+   "host": "vip.1905.com",
+   "decision": "partial_free",
+   "pool": true,
+   "training": false
+  },
+  {
+   "scope": "hermes_archive",
+   "task": "T012",
+   "batch": "real13",
+   "host": "v.qq.com",
+   "decision": "evidence_insufficient",
+   "pool": false,
+   "training": false
+  },
+  {
+   "scope": "legacy_page_only",
+   "task": "E028",
+   "host": "v.youku.com",
+   "decision": "login_required",
+   "prior_revisit": "partial_free",
+   "pool": null,
+   "training": null
+  },
+  {
+   "scope": "legacy_page_only",
+   "task": "E004",
+   "host": "m.dinggetv.com",
+   "decision": "broken",
+   "prior_revisit": "broken",
+   "pool": null,
+   "training": null
+  },
+  {
+   "scope": "legacy_page_only",
+   "task": "T021",
+   "host": "www.bilibili.com",
+   "decision": "wrong_content",
+   "prior_revisit": "wrong_content",
+   "pool": null,
+   "training": null
+  }
+ ]
+}

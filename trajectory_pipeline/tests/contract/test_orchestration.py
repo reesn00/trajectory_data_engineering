@@ -12,7 +12,9 @@ from trajectory_pipeline.orchestration.contracts import Finding, StageResult
 from trajectory_pipeline.orchestration.ledger import exclusive, save
 
 ROOT = Path(config.__file__).parent
-EXAMPLE = (ROOT / "configs/collect_eval_scout.yaml").read_text("utf-8")
+EXAMPLE = (ROOT / "configs/scripted_delivery.yaml").read_text("utf-8").replace(
+    "run:\n", "run:\n  root: output/pipeline/${run.batch_id}\n", 1
+)
 
 
 @pytest.fixture
@@ -47,7 +49,7 @@ def test_example_and_cli(capsys):
     doc = next((ROOT.parent / "docs").glob("02-*")).read_text("utf-8")
     assert config.parse(doc.split("```yaml")[1].split("```")[0]) == config.parse(EXAMPLE)
     for command in (["validate"], ["run", "--dry-run"]):
-        assert cli.main([*command, "-c", "collect_eval_scout"]) == 0
+        assert cli.main([*command, "-c", "scripted_delivery"]) == 0
         assert len(json.loads(capsys.readouterr().out)["stages"]) == 16
     assert cli.main(["list-stages"]) == 0
     assert len(json.loads(capsys.readouterr().out)) == 8

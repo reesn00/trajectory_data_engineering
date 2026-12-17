@@ -1,0 +1,23 @@
+{
+ "task": "T012",
+ "url": "https://v.qq.com/x/cover/uiq0rxuywu508qr/o001241efrp.html",
+ "observations": [
+  {
+   "engine": "camoufox",
+   "http": 200,
+   "code": 5001,
+   "status": "copyright_signal",
+   "media_progress": false
+  },
+  {
+   "engine": "chrome",
+   "http": 200,
+   "code": 0,
+   "status": "request_accepted",
+   "media_progress": true
+  }
+ ],
+ "environment_difference": true,
+ "pool_eligible": false,
+ "prior_revisit": "partial_free"
+}

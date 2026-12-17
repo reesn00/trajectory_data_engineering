@@ -1,0 +1,46 @@
+[
+  {
+    "phase": "blank",
+    "indexedDB": false,
+    "status": "ok",
+    "origins": 0
+  },
+  {
+    "phase": "blank",
+    "indexedDB": true,
+    "status": "ok",
+    "origins": 0
+  },
+  {
+    "phase": "local",
+    "indexedDB": false,
+    "status": "ok",
+    "origins": 1
+  },
+  {
+    "phase": "local",
+    "indexedDB": true,
+    "status": "ok",
+    "origins": 1
+  },
+  {
+    "phase": "other_origin",
+    "indexedDB": false,
+    "status": "bypassServiceWorker unsupported"
+  },
+  {
+    "phase": "other_origin",
+    "indexedDB": true,
+    "status": "bypassServiceWorker unsupported"
+  },
+  {
+    "phase": "closed",
+    "indexedDB": false,
+    "status": "bypassServiceWorker unsupported"
+  },
+  {
+    "phase": "closed",
+    "indexedDB": true,
+    "status": "bypassServiceWorker unsupported"
+  }
+]

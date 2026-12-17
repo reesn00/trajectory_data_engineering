@@ -345,7 +345,12 @@ def check_archive(
     # ── 站点级 ──────────────────────────────────────────────────
     for i, visit in enumerate(visits):
         wv = f"$.visits[{i}]"
-        if not (visit.get("steps") or []):
+        trace = visit.get("hermes_trace")
+        native_actions = (isinstance(trace, Mapping)
+                          and trace.get("tool_surface") == "hermes-player-1"
+                          and any(isinstance(m, Mapping) and m.get("role") == "tool"
+                                  for m in trace.get("messages") or []))
+        if not visit.get("steps") and not native_actions:
             out.append(Finding("steps_missing", Severity.DEGRADED, name,
                                f"{wv}.steps", "该访问点没有动作流"))
         for key in ("site_obs", "player_obs"):

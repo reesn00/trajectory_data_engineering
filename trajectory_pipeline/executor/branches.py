@@ -80,6 +80,7 @@ BRANCH_LABELS: Mapping[str, str] = {
     "unreachable_hard": "站点不可达（DNS 解析失败 / 连接被拒）",
     "login_wall_or_blocked": "登录墙 / 验证码 / 地区限制（deprecated：已拆分为细分）",
     "no_play_control": "页面上没有播放控件",
+    "wrong_content": "播放页内容为目标影片的解说、影评或剪辑",
     "trailer_only": "只有预告片，播放资源不存在",
     "trailer_suspect": "疑似预告（词表判不准，待人工）",
     "component_unverified": "点开后没有可验证的播放组件",

@@ -29,6 +29,11 @@ class Synthesis:
                     overwrite=self.overwrite, include_legacy=self.include_legacy,
                     prune_stale=True, refined_dir=self.refined_dir, mode=self.mode)
 
+    def build_native(self) -> tuple[tuple[Path, ...], dict[str, int]]:
+        from trajectory_pipeline.assembler.native import export_native
+
+        return export_native(selected_paths(self.root), self.root / "native")
+
     def build_samples(self, *, era_filter: str = builder.ERA_ALL):
         return builder.build_all(era_filter=era_filter, **self._inputs())
 

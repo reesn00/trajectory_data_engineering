@@ -1,0 +1,72 @@
+[
+  {
+    "archive": "hermes_p15/real12",
+    "task": "E001",
+    "decision": {
+      "steps_left": 3,
+      "options": [
+        {
+          "action": "verify"
+        }
+      ],
+      "stop": false,
+      "reason": "check_playback"
+    }
+  },
+  {
+    "archive": "hermes_p15/real12",
+    "task": "T012",
+    "decision": {
+      "steps_left": 3,
+      "options": [
+        {
+          "action": "verify"
+        }
+      ],
+      "stop": false,
+      "reason": "locate_player"
+    }
+  },
+  {
+    "archive": "hermes_p11_recheck/real06",
+    "task": "T001",
+    "decision": {
+      "steps_left": 3,
+      "options": [
+        {
+          "action": "verify"
+        }
+      ],
+      "stop": false,
+      "reason": "check_playback"
+    }
+  },
+  {
+    "archive": "hermes_media_live/real10",
+    "task": "E002",
+    "decision": {
+      "steps_left": 3,
+      "options": [
+        {
+          "action": "verify"
+        }
+      ],
+      "stop": false,
+      "reason": "check_playback"
+    }
+  },
+  {
+    "archive": "hermes_p15_retest/real13",
+    "task": "E001",
+    "decision": {
+      "steps_left": 3,
+      "options": [
+        {
+          "action": "verify"
+        }
+      ],
+      "stop": false,
+      "reason": "check_playback"
+    }
+  }
+]

@@ -1,0 +1,50 @@
+{
+ "real_observations": [
+  {
+   "document": 1,
+   "http": 200,
+   "business_code": 5001,
+   "message_keywords": [
+    "版权"
+   ],
+   "response_ms": 690,
+   "error_log_ms": 823,
+   "insert_ms": 4451,
+   "playing_ms": 4797,
+   "removal_ms": 5280,
+   "last_sample_ms": 16065,
+   "maximum_event_position_ms": 0,
+   "observed": 2,
+   "removed": 2,
+   "longest_observed_before_removal_ms": 829,
+   "playing_event": true,
+   "media_errors": [],
+   "dropped": 0
+  },
+  {
+   "document": 2,
+   "http": 200,
+   "business_code": 5001,
+   "message_keywords": [
+    "版权"
+   ],
+   "response_ms": 567,
+   "error_log_ms": 702,
+   "insert_ms": 1418,
+   "playing_ms": 1488,
+   "removal_ms": 1755,
+   "last_sample_ms": 15803,
+   "maximum_event_position_ms": 0,
+   "observed": 2,
+   "removed": 2,
+   "longest_observed_before_removal_ms": 337,
+   "playing_event": true,
+   "media_errors": [],
+   "dropped": 0
+  }
+ ],
+ "offline_replay": {
+  "error": "player_media_removed",
+  "recoveries": 1
+ }
+}

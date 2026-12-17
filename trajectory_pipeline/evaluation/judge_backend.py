@@ -27,6 +27,7 @@ D-2（rubric v1.4 起「代码筛 + LLM 判语义」），CLI 还可能在
 from __future__ import annotations
 
 import os
+from contextlib import closing
 from typing import Mapping
 
 from trajectory_pipeline.llm.client import (
@@ -68,4 +69,11 @@ def judge_client_from_env(
     return LLMClient(LLMConfig.from_env(e))
 
 
-__all__ = ["LLM_ENV_KEYS", "judge_client_from_env"]
+def required_judge() -> closing[LLMClient]:
+    client = judge_client_from_env()
+    if client is None:
+        raise ValueError("Missing judge")
+    return closing(client)
+
+
+__all__ = ["LLM_ENV_KEYS", "judge_client_from_env", "required_judge"]

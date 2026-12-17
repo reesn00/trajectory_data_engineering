@@ -47,36 +47,12 @@ stages:
     params:
       p1_root: "${stages.run.artifacts.p1_root}"
 
-  - id: refine
+  - id: native
     plugin: trajectory_synthesis
-    stage: refine
+    stage: build_native
     needs: [evidence_review]
     params:
       p1_root: "${stages.run.artifacts.p1_root}"
-      llm_profile: refine
-
-  - id: build_samples
-    plugin: trajectory_synthesis
-    stage: build_samples
-    needs: [refine]
-    params:
-      p1_root: "${stages.run.artifacts.p1_root}"
-      refined_dir: "${stages.refine.artifacts.refined_dir}"
-
-  - id: build_views
-    plugin: trajectory_synthesis
-    stage: build_views
-    needs: [build_samples]
-    params:
-      p2_root: "${stages.build_samples.artifacts.p2_root}"
-
-  - id: task_view
-    plugin: trajectory_synthesis
-    stage: task_view
-    needs: [refine, build_samples]
-    params:
-      p1_root: "${stages.run.artifacts.p1_root}"
-      refined_dir: "${stages.refine.artifacts.refined_dir}"
 
   - id: p1_report
     plugin: validation

@@ -167,6 +167,15 @@ def _output(key: str, folder: Path, expected: set[str], report, **extra):
     return StageResult("passed", {key: files}, findings=findings, metrics=metrics)
 
 
+def build_native(ctx: StageContext) -> StageResult:
+    _sources(ctx)
+    _empty(ctx, "native_set")
+    paths, metrics = Synthesis(ctx.root, "full").build_native()
+    if not paths:
+        return StageResult("not_run", metrics=metrics)
+    return StageResult("passed", {"native_root": paths}, metrics=metrics)
+
+
 def build_samples(ctx: StageContext) -> StageResult:
     folder = _empty(ctx, "p2_set")
     report = _build(ctx).build_samples()

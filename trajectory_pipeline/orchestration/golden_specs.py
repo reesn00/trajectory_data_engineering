@@ -81,7 +81,8 @@ class Judge(Frozen):
 
 
 class Trajectories(Workspace):
-    format: Literal["records", "views"] = "records"
+    format: Literal["records", "views", "native"] = "records"
+    use_judge: bool = False
 
 
 class Init(Reflow):
@@ -131,7 +132,9 @@ KEYS = {(s.plugin, s.stage) for s in SPECS}
 
 
 def remote(step):
-    return step.spec.effect == "EXTERNAL_WRITE" or step.spec.stage in ("ls_export_annotations", "d10_judge")
+    return (step.spec.effect == "EXTERNAL_WRITE"
+            or step.spec.stage in ("ls_export_annotations", "d10_judge")
+            or (step.spec.stage == "trajectory_eval" and step.params.get("use_judge", False)))
 
 
 def check(steps):

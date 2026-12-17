@@ -1,0 +1,45 @@
+{
+ "scope": "inspect_only_static_text_without_media",
+ "rows": [
+  {
+   "id": "dba46561ed19bb7b823fdea9979528cf044ef4e73eb24f088ef2efdc3de84917",
+   "task": "E001",
+   "initial_guard": "paywall",
+   "polls": 2,
+   "error": "offer_unverified",
+   "verified": false
+  },
+  {
+   "id": "ba2ec11be53854d8e0a8a028cb7c5bad79964ff79bdba7017b67b900d1d72d95",
+   "task": "T012",
+   "initial_guard": "paywall",
+   "polls": 2,
+   "error": "offer_unverified",
+   "verified": false
+  },
+  {
+   "id": "65f0595cf802a7dc947c62460f2c88a5ca75167776296b4dd6262a8c1610c0cb",
+   "task": "E028",
+   "initial_guard": "login_wall",
+   "polls": 0,
+   "error": "login_wall",
+   "verified": false
+  },
+  {
+   "id": "5faed0d8e9a72ef4f3050fbd2420a386ed60a4d613668bc224a1175394d9c752",
+   "task": "E004",
+   "initial_guard": "normal",
+   "polls": 0,
+   "error": null,
+   "verified": false
+  },
+  {
+   "id": "1a70ea63abca9946310a8aebcf46d2fbe626ddcac07d817dd3647d702309a51b",
+   "task": "T021",
+   "initial_guard": "normal",
+   "polls": 0,
+   "error": "wrong_content",
+   "verified": false
+  }
+ ]
+}

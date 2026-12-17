@@ -14,6 +14,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m trajectory_pipeline.orchestration.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list-stages")
+    check = commands.add_parser("check-batch", help="只读验收已有 Hermes 批次，不调用模型")
+    check.add_argument("--root", required=True, help="包含 orchestration/collection.json 的批次目录")
     for name in ("validate", "run", "resume", "retry", "rollback"):
         command = commands.add_parser(name)
         command.add_argument("-c", "--config", required=True)
@@ -25,6 +27,19 @@ def main(argv=None) -> int:
         if name in ("run", "retry", "rollback"):
             command.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "check-batch":
+        from pathlib import Path
+
+        from trajectory_pipeline.evaluation.trajectory_eval.acceptance import inspect_batch
+
+        try:
+            result = inspect_batch(Path(args.root))
+        except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError):
+            print(json.dumps({"execution_acceptance": "error", "quality_decision": "not_run",
+                              "problems": ["invalid_batch"]}))
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["execution_acceptance"] == "passed" else 1
     if args.command == "list-stages":
         print(json.dumps({p: {s.stage: "ready" if s.handler else "declared"
                              for s in SPECS if s.plugin == p} for p in PLUGINS}, indent=2))

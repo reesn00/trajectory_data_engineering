@@ -1,0 +1,108 @@
+{
+ "collection": {
+  "negative_pool": {
+   "eligible": 0,
+   "stored": 0,
+   "missing": 0,
+   "unexpected": 0,
+   "duplicates": 0,
+   "matches": true
+  },
+  "batch_id": "real06",
+  "planned": null,
+  "started": 2,
+  "scope": "recorded_tasks",
+  "states": {
+   "complete": 2
+  },
+  "workers": 2,
+  "peak_active": null,
+  "launch_failures": {},
+  "problems": []
+ },
+ "problems": [
+  "unverified_playback",
+  "business_failure",
+  "rejected_nodes"
+ ],
+ "execution_acceptance": "failed",
+ "quality_decision": "pause",
+ "successful_runs": 1,
+ "training": 1,
+ "rejected": 1,
+ "execution": {
+  "elapsed_ms": 61542,
+  "requests": 6,
+  "prompt_tokens": 27866,
+  "completion_tokens": 601,
+  "latency_ms": 12518,
+  "wait_ms": 2555,
+  "polls": 1,
+  "recoveries": 0,
+  "failures": {
+   "paywall": 1
+  }
+ },
+ "access_counts": {
+  "evidence_insufficient": 1,
+  "verified": 1
+ },
+ "transitions": {},
+ "runs": [
+  {
+   "source": "E002__52b79bba.json",
+   "task_id": "E002",
+   "run_id": "52b79bba",
+   "verified_targets": 0,
+   "business_success": false,
+   "task_branch": "unresolved",
+   "training": 0,
+   "rejected": 1,
+   "failures": {
+    "paywall": 1
+   }
+  },
+  {
+   "source": "T001__d497bf5e.json",
+   "task_id": "T001",
+   "run_id": "d497bf5e",
+   "verified_targets": 1,
+   "business_success": true,
+   "task_branch": null,
+   "training": 1,
+   "rejected": 0,
+   "failures": {}
+  }
+ ],
+ "targets": [
+  {
+   "source": "E002__52b79bba.json",
+   "trajectory_id": "d3db5fc5bbc84e098099e82a7d29cb87",
+   "task_id": "E002",
+   "run_id": "52b79bba",
+   "media_tracking": false,
+   "media_proof": false,
+   "playback": null,
+   "wait_ms": 0,
+   "polls": 0,
+   "media_lifecycle": [],
+   "rejection": "visit_rejected",
+   "access_diagnosis": "evidence_insufficient"
+  },
+  {
+   "source": "T001__d497bf5e.json",
+   "trajectory_id": "1cd319d92eac499d9be66c5150e30eef",
+   "task_id": "T001",
+   "run_id": "d497bf5e",
+   "media_tracking": false,
+   "media_proof": false,
+   "playback": null,
+   "wait_ms": 2555,
+   "polls": 1,
+   "media_lifecycle": [],
+   "rejection": null,
+   "access_diagnosis": "verified"
+  }
+ ],
+ "export": "verified"
+}

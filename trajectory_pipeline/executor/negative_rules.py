@@ -96,6 +96,40 @@ def excluded_pool_keys(archive: Mapping[str, Any]) -> set[tuple[str, str]]:
     return out
 
 
+def _hermes_evidence_matches(archive, outcome):
+    cfg = archive.get("run_config") or {}
+    if (outcome.get("exit_stage") != "hermes.player" and cfg.get("target_runtime") != "hermes"
+            and not any(isinstance(v, Mapping) and "hermes_trace" in v
+                        for v in (archive.get("visits") or ()))):
+        return True
+    # 延迟加载避免 archive → negative_rules → hermes_pilot → archive 导入环。
+    from trajectory_pipeline.executor.hermes_access import BARRIERS
+    from trajectory_pipeline.executor.hermes_pilot import confirmed_barrier
+
+    if outcome.get("branch") not in BARRIERS:
+        return outcome.get("exit_stage") != "hermes.player"
+    if archive.get("judgement_trustworthy") is not True or (archive.get("provenance") or {}).get("fixture"):
+        return False
+    try:
+        visit, = [v for v in archive["visits"] if v["url"] == outcome["site_url"]
+                  and v.get("landed_url") == outcome["url"]]
+        trace = visit["hermes_trace"]
+        if (visit.get("success") is not False or not trace.get("trajectory_id")
+                or trace["meta"].get("fixture") or trace["tool_surface"] != "hermes-player-1"
+                or trace["meta"].get("status") != "completed"
+                or trace["task_id"] != archive["task_id"] or trace["title"] != archive["title"]
+                or visit["site_obs"]["url"] != outcome["url"]):
+            return False
+        confirmed = confirmed_barrier(
+            trace, archive["title"], outcome["url"], set(cfg["hermes_target_hosts"]),
+            cfg.get("agent_max_steps", 22),
+        )
+        return confirmed == outcome["branch"]
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError, RuntimeError):
+        # 旧档缺少可绑定的工具回执时不能自动回填。
+        return False
+
+
 def pool_member_keys(archive: Mapping[str, Any]) -> set[tuple[str, str]]:
     """这个存档里哪些 ``(url, branch)`` 键**算池成员**。
 
@@ -120,6 +154,10 @@ def pool_member_keys(archive: Mapping[str, Any]) -> set[tuple[str, str]]:
             continue
         key = (str(outcome.get("url") or ""), str(branch or ""))
         if key in dropped:
+            continue
+        if not _hermes_evidence_matches(archive, outcome):
+            dropped.add(key)
+            out.discard(key)
             continue
         out.add(key)
     return out

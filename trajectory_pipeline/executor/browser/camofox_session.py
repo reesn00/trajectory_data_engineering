@@ -37,8 +37,8 @@
 - **不导入 cookie**：``camofox_import_cookies`` 被 :func:`CamofoxSession.call`
   **硬拦**（不是不用，是不许调）——导入 cookie 等于把登录态带进采集面，
   而本项目的样本必须「裸奔」才有归因意义。
-- **凭据不出进程**：``CAMOFOX_ACCESS_KEY`` / ``CAMOFOX_API_KEY`` 由子进程
-  继承（不显式传、不落盘、不进指纹）。指纹里只有 REST 服务的 **origin**
+- **凭据不落盘**：仅对配置的服务透传访问密钥，不传 Cookie 导入密钥。
+  指纹里只有 REST 服务的 **origin**
   （去掉路径、查询串与用户信息）。
 - **不保存浏览器 Profile**：本会话不做任何落盘，退出即弃。
 """
@@ -90,8 +90,7 @@ CAMOFOX_EXE_DEFAULT = "camofox-browser-mcp"
 
 #: **可覆盖**适配器路径的环境变量名。给了绝对路径就用它（不想依赖 PATH 时用）。
 #:
-#: ⚠️ 这是**可执行文件的位置**，不是凭据——凭据是 ``CAMOFOX_ACCESS_KEY`` /
-#: ``CAMOFOX_API_KEY``，那两个由子进程继承，本模块不碰。
+#: 仅指定适配器路径，不接受命令行参数。
 CAMOFOX_EXE_ENV_VAR = "CAMOFOX_MCP_EXE"
 
 #: 上游的 11 个 tool 名。**只在本模块里出现一次**——driver 通过会话方法调用，
@@ -395,12 +394,13 @@ class CamofoxSession:
                 f"{CAMOFOX_EXE_ENV_VAR}=<绝对路径>。"
             ),
         )
-        url = str(base_url or os.environ.get("CAMOFOX_BASE_URL", "").strip()
-                  or CAMOFOX_BASE_URL_DEFAULT)
-        # ⚠️ **env 传 ``None``**：子进程**继承**本进程环境，
-        # 于是 ``CAMOFOX_BASE_URL`` / ``CAMOFOX_ACCESS_KEY`` / ``CAMOFOX_API_KEY``
-        # 天然到位，而本模块**一个字节都不经手**（凭据不出进程）。
-        client = McpClient(command, args=(), timeout=timeout, env=None)
+        configured = os.environ.get("CAMOFOX_BASE_URL", "").strip() or CAMOFOX_BASE_URL_DEFAULT
+        url = str(base_url or configured)
+        # MCP SDK 默认只继承系统变量，漏传地址会使适配器误连默认端口。
+        env = {"CAMOFOX_BASE_URL": url}
+        if url == configured and os.environ.get("CAMOFOX_ACCESS_KEY"):
+            env["CAMOFOX_ACCESS_KEY"] = os.environ["CAMOFOX_ACCESS_KEY"]
+        client = McpClient(command, args=(), timeout=timeout, env=env)
         await client.__aenter__()
         session = cls(client, base_url=url)
         try:

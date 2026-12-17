@@ -236,10 +236,10 @@ async def test_changed_evidence_and_transient_preflight_do_not_lose_commits(deli
 def test_previews_and_invalid_configs_are_side_effect_free(flow, tmp_path, capsys):
     _, calls = flow
     for command in (["validate"], ["run", "--dry-run"]):
-        assert cli.main([*command, "-c", "collect_delivery"]) == 0
+        assert cli.main([*command, "-c", "scripted_delivery"]) == 0
         assert len(json.loads(capsys.readouterr().out)["stages"]) == 16
     assert not calls and not list(tmp_path.iterdir())
-    cfg = config.load("collect_delivery")
+    cfg = config.load("scripted_delivery")
     cfg.stages[1].stage = "purge_run"
     with pytest.raises(ValueError):
         planner.plan(cfg)

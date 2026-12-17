@@ -1,0 +1,18 @@
+{
+ "total": 2,
+ "skipped": 0,
+ "worksheet": "outputs\\hermes_p15\\real12\\orchestration\\evidence_todo.json",
+ "paths": [
+  "outputs\\hermes_p15\\real12\\E001__6d4d09d4.json",
+  "outputs\\hermes_p15\\real12\\T012__775cbdb4.json"
+ ],
+ "failed": 0,
+ "untrusted": false,
+ "uncertain": false,
+ "quota_exhausted": false,
+ "circuit_open": false,
+ "attempted": 2,
+ "reused": 0,
+ "peak_active": 2,
+ "pool_matches": true
+}

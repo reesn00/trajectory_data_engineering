@@ -1,0 +1,86 @@
+schema: 1
+name: scripted_build
+run:
+  batch_id: collect_001
+defaults:
+  on_fail: stop
+  llm_profile: default
+  observation_mode: semantic
+stages:
+  - id: plan
+    plugin: task_generation
+    stage: sample
+    params:
+      n: 1
+      seed: 7
+      out: "${run.root}/plan.json"
+
+  - id: preflight
+    plugin: task_execution
+    stage: preflight
+    needs: [plan]
+
+  - id: run
+    plugin: task_execution
+    stage: run
+    needs: [plan, preflight]
+    params:
+      plan: "${stages.plan.artifacts.plan}"
+      executor_mode: scripted
+      driver: camofox
+      perceptor: llm
+      guard_policy: default
+      budget: {max_candidates: 20, agent_max_steps: 22, per_site_timeout_s: 510}
+      llm_profile: agent
+
+  - id: check_archives
+    plugin: guardrail_flow
+    stage: archives_gate
+    needs: [run]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: evidence_review
+    plugin: guardrail_flow
+    stage: evidence_review
+    needs: [check_archives]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: refine
+    plugin: trajectory_synthesis
+    stage: refine
+    needs: [evidence_review]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+      llm_profile: refine
+
+  - id: build_samples
+    plugin: trajectory_synthesis
+    stage: build_samples
+    needs: [refine]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+      refined_dir: "${stages.refine.artifacts.refined_dir}"
+
+  - id: build_views
+    plugin: trajectory_synthesis
+    stage: build_views
+    needs: [build_samples]
+    params:
+      p2_root: "${stages.build_samples.artifacts.p2_root}"
+
+  - id: task_view
+    plugin: trajectory_synthesis
+    stage: task_view
+    needs: [refine, build_samples]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+      refined_dir: "${stages.refine.artifacts.refined_dir}"
+
+  - id: p1_report
+    plugin: validation
+    stage: p1_report
+    needs: [run]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"

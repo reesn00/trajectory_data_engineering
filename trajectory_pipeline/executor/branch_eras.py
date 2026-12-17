@@ -180,6 +180,14 @@ BRANCH_ERAS: tuple[BranchEra, ...] = (
         changed_branches=("unreachable_hard", "unresolved"),
         anchor="台账 M-44 / 编年史 §增量九十四",
     ),
+    BranchEra(
+        era_id="e7",
+        since="2026-12-17",
+        summary="Hermes 目标页负例按页面与工具证据复核，采集异常隔离",
+        changed_branches=("wrong_content", "broken", "partial_free", "subscription_wall",
+                          "login_required", "unresolved"),
+        anchor="Hermes 接入方案 P15.4",
+    ),
 )
 
 

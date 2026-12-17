@@ -74,6 +74,7 @@ class GoldRow:
     note: str = ""
     #: 行级问题（**不阻断整份金标**，但这一行不参与匹配）。
     problems: tuple[str, ...] = ()
+    trajectory_id: str = ""
 
     @property
     def valid(self) -> bool:
@@ -96,6 +97,7 @@ class GoldRow:
     def to_json(self) -> dict[str, Any]:
         return {
             "gold_id": self.gold_id,
+            **({"trajectory_id": self.trajectory_id} if self.trajectory_id else {}),
             "task_id": self.task_id,
             "url": self.url,
             "site_url": self.site_url,
@@ -188,6 +190,9 @@ def _parse_row(raw: Mapping[str, Any], seen: set[str]) -> GoldRow:
     url = _text(raw, "url")
     site_url = _text(raw, "site_url")
 
+    trajectory_id = raw.get("trajectory_id")
+    if "trajectory_id" in raw and (not isinstance(trajectory_id, str) or not trajectory_id.strip()):
+        problems.append("trajectory_id 必须为非空字符串")
     if not gold_id:
         problems.append("gold_id 为空")
     elif gold_id in seen:
@@ -244,6 +249,7 @@ def _parse_row(raw: Mapping[str, Any], seen: set[str]) -> GoldRow:
         seen.add(gold_id)
     return GoldRow(
         gold_id=gold_id,
+        trajectory_id=_text(raw, "trajectory_id"),
         task_id=task_id,
         url=url,
         site_url=site_url,
@@ -368,6 +374,7 @@ def match_gold(
     task_id: str,
     url: str = "",
     site_url: str = "",
+    trajectory_id: str = "",
 ) -> GoldMatch:
     """按 §2.3 的顺序匹配金标，**只允许唯一命中**。
 
@@ -378,7 +385,9 @@ def match_gold(
     if gold is None or not gold.valid:
         reason = "金标文件不成立（见 problems）" if gold is not None else "未提供金标"
         return GoldMatch(GOLD_UNMATCHED, task_id, reason=reason)
-    rows = [r for r in gold.usable_rows() if r.task_id == task_id]
+    # 同一任务可多次访问同一 URL，各次播放器证据不可互借。
+    rows = [r for r in gold.usable_rows() if r.task_id == task_id
+            and (not r.trajectory_id or r.trajectory_id == trajectory_id)]
     if not rows:
         return GoldMatch(
             GOLD_UNMATCHED, task_id,

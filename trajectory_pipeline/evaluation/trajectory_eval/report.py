@@ -258,7 +258,12 @@ def release_decision(report: EvalReport) -> ReleaseDecision:
     if not rows:
         return ReleaseDecision(DECISION_INSUFFICIENT, ("没有任何轨迹——无对象可放行",))
 
+    native = report.model_metrics.get("native", {})
     blocking: list[str] = []
+    if native.get("d10_calibration", {}).get("below_threshold"):
+        blocking.append("D-10 人工校准一致率低于上岗线")
+    if native.get("blocked"):
+        blocking.append("Hermes 运行级断言不通过")
     for row in rows:
         if row.status in (STATUS_INVALID, STATUS_ARBITRATION, STATUS_FAILED):
             blocking.append(f"{row.trajectory_id}: 状态 {row.status}")
@@ -272,6 +277,8 @@ def release_decision(report: EvalReport) -> ReleaseDecision:
         return ReleaseDecision(DECISION_PAUSE, tuple(blocking))
 
     unsettled: list[str] = []
+    if native.get("incomplete"):
+        unsettled.append("Hermes 缺少完整运行、有效目标站或金标对照，或含预览数据")
     for row in rows:
         if row.status != STATUS_SCORED:
             unsettled.append(f"{row.trajectory_id}: 状态 {row.status}")

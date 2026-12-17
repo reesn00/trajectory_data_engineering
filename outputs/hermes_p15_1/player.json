@@ -1,0 +1,162 @@
+{
+  "task": "T012",
+  "execution": {
+    "wait_budget_s": 65.0,
+    "wait_ms": 37354,
+    "polls": 13,
+    "recoveries": 1,
+    "events": [
+      {
+        "step": 1,
+        "state": "page_loading",
+        "mount": {
+          "videos": 0,
+          "placeholder": true,
+          "frame": false
+        }
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "offer_observed"
+      },
+      {
+        "step": 1,
+        "state": "player_empty",
+        "mount": {
+          "videos": 0,
+          "placeholder": true,
+          "frame": false
+        }
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "player_reload",
+        "reason": "player_not_mounted"
+      },
+      {
+        "step": 1,
+        "state": "player_reloaded"
+      },
+      {
+        "step": 1,
+        "state": "page_loading",
+        "mount": {
+          "videos": 2,
+          "placeholder": true,
+          "frame": false
+        }
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "offer_observed"
+      },
+      {
+        "step": 1,
+        "state": "player_empty",
+        "mount": {
+          "videos": 0,
+          "placeholder": true,
+          "frame": false
+        }
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "loading",
+        "countdown": null,
+        "delay_s": 2
+      },
+      {
+        "step": 1,
+        "state": "initialization_failed",
+        "reason": "player_not_mounted"
+      }
+    ],
+    "steps": 1
+  },
+  "error": "player_not_mounted",
+  "closed": true,
+  "observations": {
+    "initial": {
+      "page_title": "腾讯视频",
+      "video_tag_count": 0,
+      "iframe_count": 1
+    },
+    "blocked": {
+      "page_title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+      "video_tag_count": 0,
+      "iframe_count": 5
+    }
+  }
+}

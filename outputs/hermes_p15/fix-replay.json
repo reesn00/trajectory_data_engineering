@@ -1,0 +1,50 @@
+{
+ "E001": {
+  "source": "E001__6d4d09d4.json",
+  "checks": {
+   "same_source": true,
+   "progress": true,
+   "media_signal": true,
+   "duration_match": true,
+   "target_title": true
+  },
+  "player_text": "您可以免费观看前5分钟，升级会员 观看全片",
+  "samples": [
+   {
+    "tag": "video",
+    "currentTime": 4.635687,
+    "duration": 300,
+    "paused": false,
+    "readyState": 4,
+    "networkState": 1,
+    "ended": false,
+    "videoWidth": 1280,
+    "videoHeight": 720,
+    "errorCode": 0,
+    "framesDecoded": 114
+   },
+   {
+    "tag": "video",
+    "currentTime": 6.63177,
+    "duration": 300,
+    "paused": false,
+    "readyState": 4,
+    "networkState": 1,
+    "ended": false,
+    "videoWidth": 1280,
+    "videoHeight": 720,
+    "errorCode": 0,
+    "framesDecoded": 164
+   }
+  ],
+  "scope": "single_saved_player_text_against_two_media_samples",
+  "original_error": "offer_unverified"
+ },
+ "T012": {
+  "source": "T012__775cbdb4.json",
+  "scope": "repeat_initial_snapshot_only",
+  "polls": 5,
+  "error": "player_load_timeout",
+  "interactions": 0
+ }
+}

@@ -457,6 +457,7 @@ REGISTRY: MappingProxyType[str, Question] = MappingProxyType(
 CODE_ONLY_BRANCHES = frozenset(
     {
         "unreachable_hard",
+        "wrong_content",
         "trailer_only",
         "trailer_suspect",
         "unresolved",
@@ -568,6 +569,7 @@ _BRANCH_QUESTION: dict[str, str] = {
     **{q.negative_branch: qid for qid, q in REGISTRY.items() if q.negative_branch},
     "subscription_wall": Q.PLAYER_OK,  # ④ 的细分，见 PAY_WALL
     "player_unverified": Q.PLAYER_OK,  # record_unresolved_reached
+    "wrong_content": Q.PLAYER_OK,
     "trailer_only": Q.FIND_PLAY_CONTROL,  # ③ 的词表分支
     "trailer_suspect": Q.FIND_PLAY_CONTROL,  # ③，词表判不准待人工
     "unreachable_hard": Q.IS_REACHABLE,  # ② 导航失败，代码判

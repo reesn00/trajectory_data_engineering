@@ -1,0 +1,40 @@
+{
+ "identity": {
+  "batch_id": "real12",
+  "plan": "de4d3cffd1df9fa0a0bb34e9df178be2347cafa3c608b0ebd34f4e5370772ee7",
+  "models": "f919cd6b19b4ebddb863e805ccf302e6bc699f92bf83b31d7ae843d4666359bc",
+  "execution": {
+   "runtime": "hermes",
+   "hosts": [
+    "v.qq.com",
+    "vip.1905.com"
+   ],
+   "workers": 2,
+   "revision": "b692dd169daf51821ea42d57d12e4f5aa5402f41",
+   "plugin_sha256": "6548d66e543b055819011673162eb4e3d4013459b107af22d0b0cc32127e434e",
+   "usd_per_million": null,
+   "discovery_path": "direct"
+  }
+ },
+ "tasks": {
+  "0": {
+   "task": "cd3b74f679edfe2c50fd7d7b96aaeff1e76c2d81b2144c3d7b114182dee40ad0",
+   "run_id": "6d4d09d4",
+   "path": "E001__6d4d09d4.json",
+   "state": "complete",
+   "fingerprint": "650b317b648410c044d7cacfd982c2d87f2e533a744a7984c88d572c65e955f5",
+   "receipt": "eligible=0,added=0"
+  },
+  "1": {
+   "task": "47531f90d8de88e9ce63da60605506def99eea3456233118b5449d836907d270",
+   "run_id": "775cbdb4",
+   "path": "T012__775cbdb4.json",
+   "state": "complete",
+   "fingerprint": "1871ce305888b142808f7c9b9abbaeec95b54cd70e9f8a7da2892e81868a30f1",
+   "receipt": "eligible=0,added=0"
+  }
+ },
+ "pool": null,
+ "planned": 2,
+ "peak_active": 2
+}

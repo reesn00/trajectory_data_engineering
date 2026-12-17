@@ -477,6 +477,7 @@ NEGATIVE_SAMPLE_BRANCHES: frozenset[str] = frozenset(
         # ── 判断点 ④：控件在，但确认不了能不能用 ──
         "component_unverified",
         "partial_free",  # 有免费部分（试看/预告），完整内容需付费
+        "wrong_content",
         "trailer_only",  # 只有预告片，播放资源不存在
         # ── 已废弃的合并态：仍在池里（34 行）⇒ 仍算真负样本 ──
         "login_wall_or_blocked",

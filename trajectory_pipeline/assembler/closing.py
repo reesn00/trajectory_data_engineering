@@ -28,6 +28,7 @@ CLOSING_DISPOSITION: dict[str, str] = {
     "not_play_site": "不是播放站点，排除",
     "unreachable_hard": "导航失败，排除",
     "no_play_control": "页面上没有播放控件，排除",
+    "wrong_content": "播放内容为衍生视频，排除",
     "trailer_only": "只有预告片，没有正片资源，排除",
     "trailer_suspect": "疑似预告，判不准，不予记录",
     "component_unverified": "点开后没有可验证的播放组件，排除",

@@ -40,6 +40,11 @@ def decision(plan: Plan, rows: dict) -> tuple[str, int]:
         s.spec.required and states.get(s.id) != "passed" for s in plan.steps
     ) or "passed" not in states.values():
         return "insufficient", 2
+    for step in plan.steps:
+        if step.spec.stage == "native_audit":
+            metrics = rows[step.id]["metrics"]
+            if not metrics.get("training") or metrics.get("undetermined"):
+                return "insufficient", 2
     return "go", 0
 
 
@@ -55,7 +60,7 @@ def capture(plan, step, name, files):
         raise ValueError("empty manifest")
     for member in members:
         path = root / member
-        if kind in {"plan", "review_record", "candidates", "p1_report", "scores", "scout_stats"}:
+        if kind in {"plan", "review_record", "candidates", "p1_report", "scores", "scout_stats", "native_report"}:
             if path != expected:
                 raise ValueError("unexpected file")
         elif path.parent != expected or (kind == "p1_set" and
@@ -73,9 +78,10 @@ def restore(plan, step, row):
         ref = capture(plan, step, name, map(Path, saved["files"]))
         if ref.fingerprint != saved["fingerprint"]:
             raise ValueError("artifact changed")
-        if ref.kind in {"p2_set", "p3_set", "t_set", "refined_dir"}:
+        if ref.kind in {"p2_set", "p3_set", "t_set", "refined_dir", "native_set"}:
             actual = {p.relative_to(plan.layout.root).as_posix()
-                      for p in plan.layout.members(ref.kind).glob("*.json")}
+                      for p in plan.layout.members(ref.kind).glob(
+                          "*" if ref.kind == "native_set" else "*.json")}
             if actual != set(ref.files):
                 raise ValueError("Unexpected artifact membership")
         if ref.kind == "scout_dir":
@@ -119,7 +125,8 @@ def _finish(plan, step, result, row):
             "negative_not_pooled", "missing_input", "untrusted", "invalid_output",
             "evidence_rejected", "review_stale", "circuit_open", "incomplete",
             "refine_failed", "quota_exhausted", "refine_quality", "budget_exhausted", "semantic_fallback",
-            "driver_unavailable", "model_unavailable", "model_changed", "pool_changed",
+            "hermes_hosts_required", "hermes_unavailable", "hermes_requires_camofox_agent",
+            "runtime_changed", "driver_unavailable", "model_unavailable", "model_changed", "pool_changed",
             "missing_task_id", "steps_missing", "run_config_missing", "user_prompt_missing",
             "evidence_empty", "success_without_media", "negative_contradicted_by_success",
             "bad_json", "not_utf8", "mojibake", "evidence_mojibake", "outcome_missing",
@@ -133,7 +140,8 @@ def _finish(plan, step, result, row):
                 status = "failed"
     row["metrics"] = {k: v for k, v in result.metrics.items()
                       if k in {"total", "written", "failed", "checked", "skipped", "invalid",
-                               "calls", "attempted", "reused", "degraded", "fallbacks", "excluded", "blocked", "sites",
+                               "runs", "nodes", "training", "preview", "rejected",
+                               "calls", "attempted", "reused", "peak_active", "degraded", "fallbacks", "excluded", "blocked", "sites",
                                "positive", "negative", "quarantine", "quarantine_data",
                                "quarantine_llm", "quarantine_branch", "llm_failure_total", "llm_circuit_open",
                                "scored", "undetermined", "not_run", "units", "missing_source", "skip"}
@@ -181,7 +189,11 @@ def _extend_collection(data, config):
     order = ["sample", "preflight", "run", "archives_gate", "evidence_review", "refine",
              "build_samples", "build_views", "task_view", "p1_report", "delivery_consistency",
              "p3_views", "scorers", "scout_run", "scout_aggregate", "scout_verify"]
-    if (n not in (4, 10) or len(target) not in (10, 16) or n >= len(target)
+    sizes = (4, 10, 16)
+    if any(stage["stage"] == "build_native" for stage in target):
+        order = order[:5] + ["build_native", "p1_report", "native_audit"]
+        sizes = (4, 6, 7, 8)
+    if (n not in sizes or len(target) not in sizes or n >= len(target)
             or [s["stage"] for s in target] != order[:len(target)]
             or data.get("decision") != "go"
             or any(data["stages"][s["id"]]["status"] != "passed" for s in stages)):

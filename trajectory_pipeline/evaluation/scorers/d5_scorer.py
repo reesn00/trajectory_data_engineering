@@ -182,6 +182,7 @@ UNRESOLVED = "unresolved"
 CODE_ONLY_BRANCHES: frozenset[str] = frozenset(
     {
         "unreachable_hard",
+        "wrong_content",
         "trailer_only",
         "trailer_suspect",
         "site_search_no_results",
@@ -226,6 +227,7 @@ TREE_BRANCHES: frozenset[str] = frozenset(
         "no_play_control",        # 是播放站，无播放入口
         "component_unverified",   # 播放页无 video/组件
         "subscription_wall",      # 播放页但需订阅/付费
+        "wrong_content",
         "trailer_only",           # 只有预告片（无正片）
         "trailer_suspect",        # 预告判定存疑
         "player_unverified",      # 有组件但无法确认可用

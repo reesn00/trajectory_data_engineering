@@ -1,0 +1,100 @@
+[
+  {
+    "task": "T012",
+    "url": "https://v.qq.com/x/cover/uiq0rxuywu508qr/o001241efrp.html",
+    "engine": "camoufox",
+    "version": "152.0.4-beta.30",
+    "storage": "ok",
+    "logs": [
+      {
+        "time": 1797498107255,
+        "name": "vinfo_error",
+        "code": 5001
+      },
+      {
+        "time": 1797498107907,
+        "name": "fallback_announced",
+        "code": null
+      }
+    ],
+    "requests": [
+      {
+        "at": 1797498107226,
+        "endpoint": "vinfo_proxy",
+        "status": 200,
+        "codes": {
+          "ret": 5001
+        },
+        "reason": [
+          "版权",
+          "版权方"
+        ]
+      }
+    ],
+    "mediaResponses": 0,
+    "checks": [
+      {
+        "ms": 1237,
+        "title": "腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 2751,
+        "title": "腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 5757,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 10776,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 15797,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 20818,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      },
+      {
+        "ms": 25834,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [],
+        "root": true,
+        "count": 0,
+        "gate": false
+      }
+    ],
+    "trace": {
+      "since": 222,
+      "dropped": 0,
+      "events": []
+    },
+    "epoch": 1797498106583
+  }
+]

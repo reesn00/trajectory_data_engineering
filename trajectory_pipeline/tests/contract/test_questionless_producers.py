@@ -72,6 +72,9 @@ ALLOWED_QUESTIONLESS: frozenset[str] = frozenset(
 #: 分支来源唯一：agent 收口映射
 #: (:data:`trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`)。
 DYNAMIC_QUESTIONLESS_PRODUCERS: dict[str, str] = {
+    "visit_player": (
+        "Hermes 目标站只通过 agent_loop._guarded_branch 折算 gatekeeper 结论"
+    ),
     "agent_visit": (
         "agent 站内导航被 gatekeeper 收口 ⇒ 分支来自收口映射"
     ),

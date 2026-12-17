@@ -29,6 +29,7 @@ include = [
     "/trajectory_pipeline/taskgen/data/tasks.yaml",
     "/trajectory_pipeline/taskgen/persona/library.yaml",
     "/trajectory_pipeline/evaluation/scorers/*.md",
+    "/trajectory_pipeline/evaluation/trajectory_eval/negative_review.html",
     "/trajectory_pipeline/evaluation/ls_bridge/label_configs/*.xml",
 ]
 exclude = ["/trajectory_pipeline/tests", "/trajectory_pipeline/research", "/trajectory_pipeline/output"]

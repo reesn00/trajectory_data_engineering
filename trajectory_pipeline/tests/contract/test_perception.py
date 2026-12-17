@@ -77,7 +77,7 @@ class TestRegistry:
             assert spec.negative_branch, f"{qid} 未绑定 negative_branch"
             assert spec.id == qid, f"注册表 key 与 Question.id 不一致: {qid}"
 
-    def test_失败分支全集是二十条(self):
+    def test_失败分支全集是二十一条(self):
         """2026-10-12 阶段 1：10 → 13（10 旧 − Login墙合并态 + 4 新）。
         2026-10-16 路径 B/C：13 → 20（+ 注册表负分支五支 + 站内搜索
         代码判定两支）。
@@ -89,6 +89,7 @@ class TestRegistry:
             "no_play_control",
             "component_unverified",  # 四道题各一支
             "unreachable_hard",
+            "wrong_content",
             "trailer_only",  # 代码判定
             "trailer_suspect",
             "unresolved",  # 兜底

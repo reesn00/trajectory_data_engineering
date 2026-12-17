@@ -1,0 +1,406 @@
+[
+  {
+    "task": "T012",
+    "url": "https://v.qq.com/x/cover/uiq0rxuywu508qr/o001241efrp.html",
+    "engine": "chrome",
+    "version": "159.0.8154.108",
+    "storage": "ok",
+    "logs": [],
+    "requests": [
+      {
+        "at": 1797498134875,
+        "endpoint": "vinfo_proxy",
+        "status": 200,
+        "codes": {
+          "ret": 0
+        },
+        "reason": []
+      }
+    ],
+    "mediaResponses": 0,
+    "checks": [
+      {
+        "ms": 1211,
+        "title": "腾讯视频",
+        "media": [
+          {
+            "position": 0.009917,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 4
+          },
+          {
+            "position": 0,
+            "duration": null,
+            "ready": 0,
+            "paused": true,
+            "error": 0,
+            "frames": 0
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 2781,
+        "title": "腾讯视频",
+        "media": [
+          {
+            "position": 1.574145,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 41
+          },
+          {
+            "position": 0,
+            "duration": null,
+            "ready": 0,
+            "paused": true,
+            "error": 0,
+            "frames": 0
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 5787,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [
+          {
+            "position": 4.580625,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 115
+          },
+          {
+            "position": 0,
+            "duration": null,
+            "ready": 0,
+            "paused": true,
+            "error": 0,
+            "frames": 0
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 10905,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [
+          {
+            "position": 9.698274,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 243
+          },
+          {
+            "position": 0,
+            "duration": null,
+            "ready": 0,
+            "paused": true,
+            "error": 0,
+            "frames": 0
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 16082,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [
+          {
+            "position": 14.875339,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 373
+          },
+          {
+            "position": 0,
+            "duration": 15.189332,
+            "ready": 4,
+            "paused": true,
+            "error": 0,
+            "frames": 4
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 21086,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [
+          {
+            "position": 15.146666,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": true,
+            "error": 0,
+            "frames": 375
+          },
+          {
+            "position": 4.671624,
+            "duration": 15.189332,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 143
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      },
+      {
+        "ms": 26104,
+        "title": "功夫(普通话版)_电影_高清完整版视频在线观看_腾讯视频",
+        "media": [
+          {
+            "position": 15.146666,
+            "duration": 15.146666,
+            "ready": 4,
+            "paused": true,
+            "error": 0,
+            "frames": 375
+          },
+          {
+            "position": 9.690505,
+            "duration": 15.189332,
+            "ready": 4,
+            "paused": false,
+            "error": 0,
+            "frames": 293
+          }
+        ],
+        "root": true,
+        "count": 2,
+        "gate": false
+      }
+    ],
+    "trace": {
+      "since": 202,
+      "dropped": 0,
+      "events": [
+        {
+          "ms": 741,
+          "id": 1,
+          "kind": "added",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 741,
+          "id": 2,
+          "kind": "added",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 766,
+          "id": 1,
+          "kind": "emptied",
+          "source": 0,
+          "ready": 0,
+          "network": 3,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 766,
+          "id": 2,
+          "kind": "emptied",
+          "source": 0,
+          "ready": 0,
+          "network": 3,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 855,
+          "id": 2,
+          "kind": "waiting",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 855,
+          "id": 2,
+          "kind": "pause",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 855,
+          "id": 1,
+          "kind": "waiting",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 855,
+          "id": 1,
+          "kind": "pause",
+          "source": 0,
+          "ready": 0,
+          "network": 0,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 1051,
+          "id": 1,
+          "kind": "src",
+          "source": 2,
+          "ready": 0,
+          "network": 3,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 1053,
+          "id": 1,
+          "kind": "loadstart",
+          "source": 2,
+          "ready": 0,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 1055,
+          "id": 1,
+          "kind": "loadedmetadata",
+          "source": 2,
+          "ready": 1,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 1162,
+          "id": 1,
+          "kind": "canplay",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 1167,
+          "id": 1,
+          "kind": "playing",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 1
+        },
+        {
+          "ms": 11395,
+          "id": 2,
+          "kind": "src",
+          "source": 2,
+          "ready": 0,
+          "network": 3,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 11395,
+          "id": 2,
+          "kind": "loadstart",
+          "source": 2,
+          "ready": 0,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 11397,
+          "id": 2,
+          "kind": "loadedmetadata",
+          "source": 2,
+          "ready": 1,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 11444,
+          "id": 2,
+          "kind": "canplay",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 0
+        },
+        {
+          "ms": 16368,
+          "id": 1,
+          "kind": "pause",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 15147
+        },
+        {
+          "ms": 16368,
+          "id": 1,
+          "kind": "ended",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 15147
+        },
+        {
+          "ms": 16374,
+          "id": 2,
+          "kind": "playing",
+          "source": 2,
+          "ready": 4,
+          "network": 2,
+          "error": 0,
+          "position_ms": 1
+        }
+      ]
+    },
+    "epoch": 1797498134185
+  }
+]

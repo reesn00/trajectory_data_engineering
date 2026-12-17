@@ -1,0 +1,19 @@
+{
+ "T012": {
+  "start": 0.441,
+  "visit": 3.403,
+  "worker_start": 3.407,
+  "worker_end": 36.322,
+  "done": 36.329
+ },
+ "E001": {
+  "start": 0.478,
+  "visit": 4.306,
+  "worker_start": 4.31,
+  "worker_end": 33.725,
+  "done": 33.74
+ },
+ "batch": {
+  "end": 36.396
+ }
+}

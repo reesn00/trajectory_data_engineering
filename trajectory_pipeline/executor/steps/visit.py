@@ -85,6 +85,7 @@ class VisitResult:
     #: 访问上限（``RunConfig.max_per_host``）。它不产生 outcome、不进
     #: ``visits[]``，只记进 ``candidate_filter``——「跳过」不是一条结论。
     skipped_reason: str = ""
+    hermes_trace: dict[str, Any] | None = None
 
     def note(self, text: str) -> None:
         if self.notes is None:

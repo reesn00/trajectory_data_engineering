@@ -56,6 +56,7 @@ def _runtime_files():
     files.update({
         "taskgen/data/tasks.yaml", "taskgen/persona/library.yaml",
         "evaluation/scorers/在线视频场景rubric.md",
+        "evaluation/trajectory_eval/negative_review.html",
         "evaluation/ls_bridge/label_configs/trajectory_review_v2.xml",
     })
     return {"trajectory_pipeline/" + name for name in files}
@@ -100,5 +101,6 @@ runpy.run_module(sys.argv[0], run_name="__main__")
                              "run", "--dry-run", "-c", "collect_eval_scout"],
                             cwd=installed, check=True, stdout=subprocess.PIPE, encoding="utf-8")
     preview = json.loads(result.stdout)
-    assert preview["scope"] == "delivery" and len(preview["stages"]) == 16
+    assert preview["scope"] == "native_delivery"
+    assert preview["stages"][-1]["stage"] == "native_audit"
     assert not (installed / "trajectory_pipeline/output").exists()

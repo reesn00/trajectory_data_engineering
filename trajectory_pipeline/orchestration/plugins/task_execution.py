@@ -9,7 +9,7 @@ from ..contracts import Finding, StageContext, StageResult
 def _tasks(ctx):
     plan = load_plan(ctx.inputs["plan"].path)
     plan.require_batch(ctx.batch_id)
-    if validate_tasks(plan.tasks, "direct") and ctx.params["executor_mode"] != "agent":
+    if validate_tasks(plan.tasks, ctx.params.get("discovery_path", "direct")) and ctx.params["executor_mode"] != "agent":
         raise ValueError("Agent mode required")
     return plan
 
@@ -44,9 +44,14 @@ async def run(ctx: StageContext) -> StageResult:
     )
     outputs = {"p1_root": tuple(outcome.paths)} if outcome.paths else {}
     counts = {"written": len(outcome.paths), "failed": outcome.failed,
-              "total": outcome.total, "skipped": outcome.skipped}
+              "total": outcome.total, "skipped": outcome.skipped,
+              "attempted": outcome.attempted, "reused": outcome.reused,
+              "peak_active": outcome.peak_active}
     if outcome.uncertain:
         return StageResult("paused", outputs, pending=outcome.worksheet, metrics=counts)
+    if outcome.circuit_open:
+        return StageResult("failed", outputs, metrics=counts,
+                           findings=(Finding("circuit_open", "FATAL"),))
     if outcome.quota_exhausted:
         return StageResult("failed", outputs, metrics=counts,
                            findings=(Finding("quota_exhausted", "FATAL"),))

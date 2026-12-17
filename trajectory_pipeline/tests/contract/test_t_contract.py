@@ -277,7 +277,7 @@ class Test常量同步:
         # （与 `arch_v1` 同步不可变 —— 改这里要同步改 schema / task_view / 等等）。
         expected = {
             "not_play_site", "unreachable_hard", "no_play_control",
-            "trailer_only", "trailer_suspect", "component_unverified",
+            "wrong_content", "trailer_only", "trailer_suspect", "component_unverified",
             "player_unverified", "subscription_wall", "unresolved",
             "login_required", "blocked", "broken", "partial_free",
             "not_aggregator", "aggregator_no_entries", "not_article",

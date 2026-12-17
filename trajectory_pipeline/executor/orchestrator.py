@@ -40,6 +40,8 @@ from trajectory_pipeline.executor.browser import access_surface
 from trajectory_pipeline.executor.dom import DEFAULT_MAX_CHARS, detect_block
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, FailClosed, intercept
 from trajectory_pipeline.executor.browser.page_driver import DriverSessionError
+from trajectory_pipeline.executor.hermes_pilot import visit_hermes, visit_player
+from trajectory_pipeline.executor.hermes_runtime import HermesRuntime, _allowed
 from trajectory_pipeline.executor.mode import AGENT, EXECUTOR_MODES
 from trajectory_pipeline.executor.steps import (
     agent_intermediate,
@@ -219,6 +221,7 @@ class RunConfig:
     #: None 表示未显式指定，使用 AgentBudget 默认 22 步；显式值原样落盘。
     #: 调大步数时必须同步调整 per_site_timeout_s，避免超时提前收口。
     agent_max_steps: int | None = None
+    hermes_wait_s: float = 180.0
     #: 执行器模式（2026-10-17 方案 13 §6.1，A3-1 从私有环境变量转正为
     #: 配置字段）。``scripted`` = 固定序列（:func:`~.steps.visit.visit_site`），
     #: ``agent`` = 站内自主导航（:func:`~.steps.agent_visit.agent_visit`）。
@@ -674,6 +677,7 @@ class RunRecord:
             "intermediates": [
                 {
                     "role": ir.role,
+                    **({"hermes_trace": ir.hermes_trace} if ir.hermes_trace else {}),
                     "url": ir.candidate.url,
                     "landed_url": ir.landed_url,
                     "notes": list(ir.notes or []),
@@ -701,6 +705,7 @@ class RunRecord:
             "visits": [
                 {
                     "url": v.candidate.url,
+                    **_native_visit_json(v),
                     "landed_url": v.landed_url,
                     "success": v.success,
                     "notes": list(v.notes or []),
@@ -723,6 +728,20 @@ class RunRecord:
                 o.to_json() for o in (self.ledger.outcomes if self.ledger else [])
             ],
         }
+
+
+def _native_visit_json(visit):
+    trace = getattr(visit, "hermes_trace", None)
+    if not trace:
+        return {}
+    evidence = dict(trace.get("evidence") or {})
+    for key, field_name in (("initial", "site_obs"), ("final", "player_obs")):
+        page = evidence.get(key)
+        obs = getattr(visit, field_name)
+        if (obs and isinstance(page, dict) and page
+                and all(getattr(obs, k, None) == value for k, value in page.items())):
+            evidence[key] = {"observation": field_name, "fields": list(page)}
+    return {"hermes_trace": {**trace, "evidence": evidence}}
 
 
 def _outcome_json_for(
@@ -1191,6 +1210,8 @@ class Orchestrator:
         *,
         rationale_writer: Any = None,
         agent_backend: Any = None,
+        hermes_pilot: HermesRuntime | None = None,
+        hermes_target: HermesRuntime | None = None,
     ) -> None:
         # 两个模式的准入都在**构造期**查（:mod:`.mode` 的纪律）：
         # 运行期才发现「没有后端」，那一批已经跑掉一半了——前面那些
@@ -1203,7 +1224,13 @@ class Orchestrator:
         self._perceptor = perceptor
         self._cfg = config or RunConfig()
         mode = self._cfg.executor_mode
-        if mode == AGENT and agent_backend is None:
+        if hermes_target is not None and mode != AGENT:
+            raise ValueError("Hermes 目标站需要 executor_mode=agent")
+        self._hermes_target = hermes_target
+        needs_legacy = hermes_target is None or (
+            self._cfg.discovery_path != "direct" and hermes_pilot is None
+        )
+        if mode == AGENT and agent_backend is None and needs_legacy:
             # **不静默退回 scripted**。退回的那一批在存档上写的是
             # 'scripted'，于是「这批是 agent 批、失败了 40%」这个
             # 结论会被读成「这批 scripted 跑得好好的」——配置错误
@@ -1216,6 +1243,9 @@ class Orchestrator:
             )
         self._mode = mode
         self._agent = agent_backend
+        if hermes_pilot is not None and self._cfg.discovery_path != "aggregator":
+            raise ValueError("Hermes 试点仅适用于 aggregator")
+        self._hermes_pilot = hermes_pilot
         #: 模块 4 的 writer。**可调用对象，不是类型**——``executor``
         #: 不 import ``rationale``（依赖方向：llm ← {taskgen, perception,
         #: rationale}，executor 只依赖 perception 的协议）。构造它的是
@@ -1359,6 +1389,12 @@ class Orchestrator:
             # 两项断言的分母/判据都在这里，见 RunRecord.run_config。
             run_config=dataclasses.asdict(self._cfg),
         )
+        if self._hermes_pilot:
+            record.run_config["intermediate_runtime"] = "hermes"
+            record.run_config["hermes_intermediate_hosts"] = sorted(self._hermes_pilot.allowed_hosts)
+        if self._hermes_target:
+            record.run_config["target_runtime"] = "hermes"
+            record.run_config["hermes_target_hosts"] = sorted(self._hermes_target.allowed_hosts)
         # P0-1：感知层的调用汇入同一个账本（同一个 list 对象，``_ask``
         # 往里 append）。规则版与测试替身没有这个槽位——跳过，不要求
         # 它们实现账本接口。
@@ -1528,6 +1564,13 @@ class Orchestrator:
             stats=record.candidate_filter,
             titles=titles,
         )
+        entry_runtime = (self._hermes_pilot if self._cfg.discovery_path == "aggregator"
+                         else self._hermes_target if self._cfg.discovery_path == "direct" else None)
+        if entry_runtime:
+            allowed = [c for c in record.candidates if _allowed(c.url, entry_runtime.allowed_hosts)]
+            if len(allowed) != len(record.candidates):
+                record.candidate_filter["hermes_out_of_scope"] = len(record.candidates) - len(allowed)
+                record.candidates = allowed
         log.info("[%s] 环节① 取回候选 %d 个（links=%d，过滤记账 %s）",
                  task_id, len(record.candidates),
                  len(record.search_obs.links), dict(record.candidate_filter))
@@ -2146,6 +2189,21 @@ class Orchestrator:
         # 不知道候选链接（它只看 Observation），不置位就只能靠时序猜。
         self._bind_perception_candidate(candidate.url)
         try:
+            if self._hermes_target is not None:
+                return await asyncio.wait_for(
+                    visit_player(
+                        self._hermes_target, self._perceptor, ledger, result,
+                        task_id=record.task_id, title=title,
+                        goal=record.user_prompt if record.provenance.get("task_scope") else "",
+                        minimum=minimum_output_urls(record.provenance.get("output_contract")) or 0,
+                        steps=22 if self._cfg.agent_max_steps is None else self._cfg.agent_max_steps,
+                        wait_s=self._cfg.hermes_wait_s,
+                        seconds=self._cfg.per_site_timeout_s, host_counts=host_counts,
+                        max_per_host=max_per_host, events=record.gatekeeper_events,
+                        calls=record.llm_calls,
+                    ),
+                    timeout=self._cfg.per_site_timeout_s,
+                )
             if self._mode == AGENT:
                 coro = agent_visit_step.agent_visit(
                     self._driver,
@@ -2265,9 +2323,31 @@ class Orchestrator:
         字段而不是模式的函数），所以它与模式无关地单独算。
         """
         role = _INTERMEDIATE_ROLES[self._cfg.discovery_path]
+        if self._hermes_pilot is not None:
+            return self._intermediate_visit_hermes, role
         if self._mode == AGENT:
             return self._intermediate_visit_agent, role
         return self._intermediate_visit_scripted, role
+
+    async def _intermediate_visit_hermes(
+        self, candidate: Candidate, ledger: RunLedger, record: RunRecord
+    ) -> IntermediateResult:
+        assert self._hermes_pilot is not None
+        result = await visit_hermes(
+            self._hermes_pilot, self._driver, ledger, candidate,
+            task_id=record.task_id, title=record.title,
+            max_links=self._cfg.max_referral_links, max_chars=self._cfg.max_chars,
+            engine=self._cfg.engine, stats=record.candidate_filter,
+            seconds=self._cfg.per_site_timeout_s,
+        )
+        if result.hermes_trace:
+            for usage in result.hermes_trace.pop("llm_calls", []):
+                record.llm_calls.append(dict(
+                    usage, caller="hermes_aggregator", candidate=candidate.url,
+                    trajectory_id=result.hermes_trace.get("trajectory_id"),
+                ))
+            _stamp_llm_calls(record.llm_calls)
+        return result
 
     async def _intermediate_visit_agent(
         self, candidate: Candidate, ledger: RunLedger, record: RunRecord

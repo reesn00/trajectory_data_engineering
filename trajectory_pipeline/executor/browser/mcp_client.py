@@ -134,8 +134,7 @@ class McpClient:
         self._exe = exe
         self._args = tuple(args)
         self._timeout = timeout
-        #: 透给子进程的环境变量。**``None`` = 不传**（子进程继承本进程环境）；
-        #: 给一个 dict 时，SDK 会把它**叠加**在父进程环境之上
+        #: SDK 只继承系统变量白名单，显式参数叠加在该白名单之上
         #: （``{**get_default_environment(), **server.env}``），
         #: 所以不必（也不该）把整个环境抄一遍。
         self._env = dict(env) if env is not None else None

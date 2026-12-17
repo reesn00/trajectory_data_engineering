@@ -1,0 +1,19 @@
+{
+ "batch_id": "real12",
+ "items": [
+  {
+   "index": 0,
+   "run_id": "6d4d09d4",
+   "path": "E001__6d4d09d4.json",
+   "state": "complete",
+   "fingerprint": "650b317b648410c044d7cacfd982c2d87f2e533a744a7984c88d572c65e955f5"
+  },
+  {
+   "index": 1,
+   "run_id": "775cbdb4",
+   "path": "T012__775cbdb4.json",
+   "state": "complete",
+   "fingerprint": "1871ce305888b142808f7c9b9abbaeec95b54cd70e9f8a7da2892e81868a30f1"
+  }
+ ]
+}

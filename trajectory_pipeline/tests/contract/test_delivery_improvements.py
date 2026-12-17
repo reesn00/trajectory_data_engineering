@@ -70,7 +70,7 @@ def test_late_success_cannot_reset_shared_breaker():
 
 @pytest.mark.parametrize("n", [0, 9, True])
 def test_invalid_worker_count_fails_before_dispatch(n):
-    cfg = config.load("collect_delivery")
+    cfg = config.load("scripted_delivery")
     cfg.stages[5].params["workers"] = n
     with pytest.raises(ValueError):
         planner.plan(cfg)

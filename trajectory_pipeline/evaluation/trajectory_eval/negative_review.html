@@ -1,0 +1,62 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P14 · 独立人工复核</title><style>
+*{box-sizing:border-box}body{max-width:950px;margin:auto;padding:28px 18px 90px;background:#eff4f6;color:#163541;font:16px/1.65 system-ui}article{padding:24px;margin:20px auto;background:white;border-radius:12px;border:1px solid #d4e0e6}h1,h2{line-height:1.35}h2{margin:0 0 12px;color:#085b60}details{margin:10px auto}summary{cursor:pointer;font-weight:bold}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:225px;overflow:auto;background:#f1f6fa;padding:14px;font:14px/1.6 system-ui}select,textarea,button{padding:10px;border:1px solid #96aeb9;border-radius:6px;font:inherit}textarea{width:100%;margin-top:12px}select{margin-right:12px;max-width:100%}button{background:#006b64;color:white;display:block;margin-top:18px;cursor:pointer}small{color:#496673}p{margin:6px 0 14px}</style>
+<h1>P14 · 人工复访</h1>
+<p>按本次访问填写。请分别判断页面类型、媒体是否开始播放、能否完整观看目标正片。讲解视频可以选择“媒体已播放”和“非目标内容”。</p>
+<p>下方历史采样仅供定位。复访标注单独保存，不参与历史快照盲评。</p>
+<form id="review"><div id="items"></div>
+<label><input required id="signed" type="checkbox"> 我本人已独立复核上述证据，同意以 manual-review 署名保存为本地人工标注。</label>
+<div id="errors" role="alert" style="color:#9d2316"></div>
+<button>下载 p14-human.json</button><button type="button" id="draft" style="background:#425764">保存当前填写内容（草稿，无需通过校验）</button><small>仅在本地生成文件。下载后将文件交回对话，或告知保存路径。</small></form>
+<script>
+const {cards,links,answers}=/*REVIEW_INPUT*/;
+const key=i=>i<26?String.fromCharCode(65+i):String(i+1);
+const add=(el,tag,text)=>{let x=document.createElement(tag);x.textContent=text;el.append(x);return x};
+for(const [i,c] of cards.entries()){
+const prior=answers[c.id]||{};
+const e=c.evidence,x=add(document.querySelector('#items'),'article','');
+add(x,'h2',key(i)+' · 《'+e.target+'》 · '+e.host);
+add(x,'small',(c.trajectory_id?'Hermes':'历史快照')+' / '+c.batch_id+' / '+c.task_id+' / '+c.id.slice(0,8));
+const a=add(x,'a','原始落地页 · '+e.host);a.href=links[c.id];a.rel='noopener noreferrer';a.target='_blank';a.style.display='block';
+for(const [k,v] of (!c.trajectory_id?[['历史观察',e.initial]]:[['初次观察',e.initial],['末次观察',e.last]])){
+let d=add(x,'details','');d.open=true;add(d,'summary',k+' · '+v.title+' · 视频元素 '+v.videos);
+add(d,'pre',v.text)}
+add(x,'strong','主视频采样');
+add(x,'pre',e.samples.map((s,j)=>'采样 '+(j+1)+'   '+(s?'视频 #'+s.index+'  '+s.currentTime+' / '+s.duration+' 秒   '+s.framesDecoded+' 帧   '+s.videoWidth+'×'+s.videoHeight+'   paused='+s.paused+'   ended='+s.ended+'   readyState='+s.readyState+'   error='+s.errorCode:'无可用记录')).join('\n')+'\n前段时长（秒） '+(e.prior_duration_s??'未记录')+'   媒体源切换 '+(e.source_changed==null?'未记录':e.source_changed?'是':'否'));
+for(const [name,opts] of [['category',{'':'请选择页面类型',playable:'播放页',nav_aggregator:'导航聚合页',review:'影评',irrelevant:'无关',ambiguous:'无法判断'}],['player_state',{'':'请选择媒体状态',started:'媒体已播放',unavailable:'无法播放',unknown:'未确认播放'}],['access',{'':'请选择目标正片可看范围',full:'可完整观看',unknown:'证据不足',partial_free:'可试看，完整需付费',subscription_wall:'必须订阅或购买',login_required:'必须先登录',broken:'页面失效或内容损坏',wrong_content:'非目标内容',trailer_only:'只有预告片',blocked:'地区或访问限制',not_play_site:'不是播放站点'}]]){
+let s=add(x,'select','');s.name=name+i;s.required=true;for(const [v,t] of Object.entries(opts))add(s,'option',t).value=v;s.value=prior[name]||''}
+const msg=add(x,'p','');msg.id='issue'+i;msg.style.color='#9d2316';msg.setAttribute('role','alert');
+let note=add(x,'textarea','');note.value=prior.note||'';note.required=true;note.name='note'+i;note.placeholder='简述你的判断依据';}
+const form=document.querySelector('form');
+function validate(r){
+ if(['partial_free','full'].includes(r.access)&&r.player_state!=='started')return '确认试看或完整观看时，请核对媒体是否已播放。';
+ if(!r.category||!r.player_state||!r.access||!r.note)return '请补齐三项选择和判断依据。';
+ return '';
+}
+function readRows(){
+ const f=new FormData(form);
+ return cards.map((c,i)=>({id:c.id,category:f.get('category'+i),player_state:f.get('player_state'+i),access:f.get('access'+i),note:f.get('note'+i).trim()}));
+}
+function check(rows){
+ const errors=[];
+ rows.forEach((r,i)=>{
+ const msg=validate(r);
+ document.querySelector('#issue'+i).textContent=msg;
+ if(msg) errors.push(key(i)+' · '+cards[i].task_id+'　'+msg);
+ });
+ document.querySelector('#errors').textContent=errors.join('　');
+ return errors.length===0;
+}
+function download(data,name){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+form.onchange=()=>check(readRows());
+document.querySelector('#draft').onclick=()=>download({basis:'current',draft:true,rows:readRows()},'p14-draft.json');
+form.onsubmit=ev=>{
+ ev.preventDefault();const rows=readRows();
+ if(!check(rows))return;
+ if(!document.querySelector('#signed').checked)return;
+ download({basis:'current',source_kind:'human',signed_by:'manual-review',reviewed_at:new Date().toISOString(),rows},'p14-human.json');
+};
+</script></html>

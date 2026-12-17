@@ -175,6 +175,8 @@ def _trajectory_sample(
     record: TrajectoryRecord,
     steps: Sequence[parsemod.Step],
     surface: str,
+    *,
+    native_observations: tuple[Mapping[str, Any], ...] | None = None,
 ) -> Sample:
     """轨迹级 ``Sample``——D-2 / D-3 / D-9 的输入。
 
@@ -188,7 +190,8 @@ def _trajectory_sample(
     闸门用与 P2 同一份 :func:`~trajectory_pipeline.assembler.schema.gate_of`，
     片名 + 用户原话同样进 ``exempt``（那是任务给的，不是模型从页面看的）。
     """
-    observations = tuple(
+    native = native_observations is not None
+    observations = native_observations if native else tuple(
         step.observation if step.observation else dict(MISSING_OBSERVATION)
         for step in steps
     )
@@ -207,7 +210,7 @@ def _trajectory_sample(
         task_id=record.task_id,
         title=record.title,
         system_prompt=_system_prompt_of(record.messages),
-        tools=TOOL_SPECS_BY_SURFACE.get(surface, ()),
+        tools=record.tools if native else TOOL_SPECS_BY_SURFACE.get(surface, ()),
         user_prompt=user_prompt,
         provenance={
             "source": "trajectory_record",
@@ -215,6 +218,7 @@ def _trajectory_sample(
             "tool_surface": surface,
         },
         actions=tuple(
+            ActionView(tool=step.tool, params=step.arguments) if native else
             _action_view(step.tool, step.arguments, surface)
             for step in steps
         ),
@@ -823,6 +827,9 @@ def evaluate_trajectories(
         r if isinstance(r, TrajectoryRecord) else parse_record(r)
         for r in records
     ]
+    has_native_nodes = any(_is_native(record) for record in parsed_records)
+    if has_native_nodes:
+        fingerprint_text += "|hermes-v2"
     ids = [r.trajectory_id for r in parsed_records]
     duplicates = sorted({i for i in ids if i and ids.count(i) > 1})
     if duplicates:
@@ -847,10 +854,18 @@ def evaluate_trajectories(
     rows = tuple(rows_list)
     return rpt.EvalReport(
         trajectories=rows,
+        model_metrics={"native": {"scope": "nodes", "incomplete": True}} if has_native_nodes else {},
         rubric_version=rubric,
         scorer_fingerprint=fingerprint_text,
         input_fingerprint=input_fingerprint,
     )
+
+
+def _is_native(record):
+    context = record.meta.get("execution")
+    return (record.tool_surface.startswith("hermes-")
+            or (isinstance(context, Mapping) and context.get("role") in ("target", "intermediate")
+                and "trusted" in context))
 
 
 def _evaluate_one(
@@ -881,6 +896,11 @@ def _evaluate_one(
                 "（跑出来的分没有对象）",
             ),
         )
+
+    if _is_native(record):
+        from trajectory_pipeline.evaluation.trajectory_eval.native import score_node
+
+        return score_node(record, findings=findings, gold=gold, llm_client=llm_client)
 
     surface = record.surface
     steps = parsemod.steps_of(record.messages)
@@ -1040,6 +1060,8 @@ async def evaluate_trajectories_verified(
     for record in records_parsed:
         if not validate_record(record).ok:
             continue  # 结构不可评的轨迹不核验（它连站点都切不出来）
+        if _is_native(record):
+            continue
         kind = verifymod.resolve_driver_kind(record, config)
         groups.setdefault(kind, []).append(record)
 

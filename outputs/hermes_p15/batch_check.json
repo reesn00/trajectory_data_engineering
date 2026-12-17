@@ -1,0 +1,107 @@
+{
+ "collection": {
+  "batch_id": "real12",
+  "planned": 2,
+  "started": 2,
+  "scope": "planned_tasks",
+  "states": {
+   "complete": 2
+  },
+  "workers": 2,
+  "peak_active": 2,
+  "launch_failures": {},
+  "problems": []
+ },
+ "problems": [
+  "unverified_playback",
+  "business_failure",
+  "rejected_nodes",
+  "no_training_data"
+ ],
+ "execution_acceptance": "failed",
+ "quality_decision": "pause",
+ "successful_runs": 0,
+ "training": 0,
+ "rejected": 2,
+ "execution": {
+  "elapsed_ms": 77549,
+  "requests": 8,
+  "prompt_tokens": 30211,
+  "completion_tokens": 1381,
+  "latency_ms": 26165,
+  "wait_ms": 2335,
+  "polls": 1,
+  "recoveries": 0,
+  "failures": {
+   "offer_unverified": 1,
+   "仅允许在搜索框提交片名": 1
+  }
+ },
+ "transitions": {},
+ "runs": [
+  {
+   "source": "E001__6d4d09d4.json",
+   "task_id": "E001",
+   "run_id": "6d4d09d4",
+   "verified_targets": 0,
+   "business_success": false,
+   "task_branch": "unresolved",
+   "training": 0,
+   "rejected": 1,
+   "failures": {
+    "offer_unverified": 1
+   }
+  },
+  {
+   "source": "T012__775cbdb4.json",
+   "task_id": "T012",
+   "run_id": "775cbdb4",
+   "verified_targets": 0,
+   "business_success": false,
+   "task_branch": "unresolved",
+   "training": 0,
+   "rejected": 1,
+   "failures": {
+    "仅允许在搜索框提交片名": 1
+   }
+  }
+ ],
+ "targets": [
+  {
+   "source": "E001__6d4d09d4.json",
+   "trajectory_id": "7b8d0eec3bd24e7096ee72afae9cb68e",
+   "task_id": "E001",
+   "run_id": "6d4d09d4",
+   "media_tracking": true,
+   "media_proof": true,
+   "playback": {
+    "expected_s": null,
+    "duration_s": 300,
+    "positions_s": [
+     4.635687,
+     6.63177
+    ],
+    "frames": [
+     114,
+     164
+    ]
+   },
+   "wait_ms": 2335,
+   "polls": 1,
+   "rejection": "visit_rejected"
+  },
+  {
+   "source": "T012__775cbdb4.json",
+   "trajectory_id": "ba764e6bc519447f80f83003bd18ae21",
+   "task_id": "T012",
+   "run_id": "775cbdb4",
+   "media_tracking": false,
+   "media_proof": false,
+   "playback": null,
+   "wait_ms": 0,
+   "polls": 0,
+   "rejection": "visit_rejected"
+  }
+ ],
+ "export": "projected_only"
+}

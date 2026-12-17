@@ -45,6 +45,8 @@ class RunLayout:
         from trajectory_pipeline.assembler.builder import samples_dir
 
         paths = {
+            "native_report": self.root / "orchestration/native_audit.json",
+            "native_set": self.root / "native",
             "plan": self.root / "plan.json", "p1_set": self.root,
             "review_record": self.root / "orchestration/review.json",
             "p1_report": self.root / "orchestration/p1_report.json",

@@ -1,0 +1,44 @@
+[
+ {
+  "batch": "real10",
+  "task": "E002__75d9285e",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ },
+ {
+  "batch": "real03",
+  "task": "T001__73de12e9",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ },
+ {
+  "batch": "real04",
+  "task": "E002__8567ca44",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ },
+ {
+  "batch": "real05",
+  "task": "T001__a6b71c27",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ },
+ {
+  "batch": "real06",
+  "task": "T001__d497bf5e",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ },
+ {
+  "batch": "real02",
+  "task": "T001__2e8e0ab0",
+  "original": null,
+  "altered_heading": "playback_failed",
+  "preview": "playback_failed"
+ }
+]

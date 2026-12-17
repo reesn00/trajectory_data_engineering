@@ -70,7 +70,7 @@ def _unique(pairs):
 
 def _check_pointer(doc, pointer):
     """Resolve a local JSON pointer without accepting paths to other files."""
-    if not re.fullmatch(r"/(?:(?:steps|outcomes|visits)/(?:0|[1-9][0-9]*)|search_observation|search_blocked)(/[^/]+)*", pointer):
+    if not re.fullmatch(r"/(?:(?:steps|outcomes|visits|intermediates)/(?:0|[1-9][0-9]*)|search_observation|search_blocked)(/[^/]+)*", pointer):
         raise ValueError("Invalid evidence pointer")
     node = doc
     for key in pointer[1:].split("/"):

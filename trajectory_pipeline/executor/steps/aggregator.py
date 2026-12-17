@@ -64,6 +64,7 @@ class IntermediateResult:
     referrals: list[link_check.ReferralResolution] = field(default_factory=list)
     steps: StepLog = field(default_factory=StepLog)
     notes: list[str] = field(default_factory=list)
+    hermes_trace: dict[str, Any] | None = None
 
     def note(self, text: str) -> None:
         self.notes.append(text)

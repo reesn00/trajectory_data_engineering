@@ -15,7 +15,7 @@ python -m trajectory_pipeline.orchestration.cli validate -c collect_build
 python -m trajectory_pipeline.orchestration.cli run --dry-run -c collect_eval_scout
 ```
 
-安装完成后，以上三条 CLI 命令可离线执行。`list-stages` 按插件列出阶段，`validate` 检查配置和依赖，最后一条命令应输出 `scope` 为 `delivery` 的 16 阶段计划。预演不会启动浏览器、调用模型或创建该批次的输出目录。
+安装完成后，以上三条 CLI 命令可离线执行。`list-stages` 按插件列出阶段，`validate` 检查配置和依赖，最后一条命令应输出 `scope` 为 `native_delivery` 的 8 阶段计划。预演不会启动浏览器、调用模型或创建该批次的输出目录。
 
 ## 架构与数据流
 
@@ -23,10 +23,8 @@ python -m trajectory_pipeline.orchestration.cli run --dry-run -c collect_eval_sc
 
 ```text
 任务抽样 → 环境预检 → 浏览器执行 → P1 原始存档
-                                  ├─ 原文选行 → refined/ 精炼结果
-                                  ├─ 结合精炼结果 → P2 样本 → P3 视图
-                                  └─ 结合精炼结果 → T 任务视图
-交付检查 → 自动评分 → Scout 抽检与汇总
+                                  ├─ Hermes → 人工复核 → 原生训练与评估视图 → 证据审计
+                                  └─ scripted → 精炼 → 旧样本和视图 → 旧评分与 Scout
 ```
 
 | 模块 | 职责 |
@@ -49,12 +47,14 @@ P1 保留原始证据。精炼结果单独存放，可用同一份 P1 和已有�
 | 配置 | 用途 |
 | --- | --- |
 | [collect](trajectory_pipeline/orchestration/configs/collect.yaml) | 采集原始轨迹 |
-| [collect_build](trajectory_pipeline/orchestration/configs/collect_build.yaml) | 采集后继续精炼、组装样本、生成视图和报告 |
-| [collect_eval_scout](trajectory_pipeline/orchestration/configs/collect_eval_scout.yaml) | 串联采集、交付校验、评分和抽检 |
+| [collect_build](trajectory_pipeline/orchestration/configs/collect_build.yaml) | 复核后导出 Hermes 原生训练集、评估记录和批次报告 |
+| [collect_eval_scout](trajectory_pipeline/orchestration/configs/collect_eval_scout.yaml) | 原生交付校验、节点证据评估和抽检清单，与 collect_delivery 同阶段 |
+| [scripted_delivery](trajectory_pipeline/orchestration/configs/scripted_delivery.yaml) | 仅脚本采集，保留旧格式的评分与 Scout 流程 |
 
 真实采集会访问外部站点并消耗模型额度。以 `collect_build` 为例，先准备以下服务。
 
 - **模型**。在进程环境中设置 `TRAJECTORY_LLM_BASE_URL`、`TRAJECTORY_LLM_MODEL` 和 `TRAJECTORY_LLM_API_KEY`。配置解析器会拒绝疑似凭据，请将密钥保留在环境变量中。
+- **Hermes**。Agent 批次使用独立 Hermes 仓库，要求 Git HEAD 为 `b692dd169daf51821ea42d57d12e4f5aa5402f41` 及已核验的官方 Camofox 插件 1.2.2。设置 `TRAJECTORY_HERMES_REPO`、`TRAJECTORY_HERMES_PYTHON`、`TRAJECTORY_HERMES_CAMOFOX_PLUGIN` 和逗号分隔的授权主机列表 `TRAJECTORY_HERMES_TARGET_HOSTS`。也可在 run 参数中用 `hermes_target_hosts` 指定列表。详见 [Hermes 接入方案](trajectory_pipeline/docs/Hermes接入方案.md)。
 - **浏览器**。启动 Camofox 服务，默认地址为 `http://localhost:9377`，可通过 `CAMOFOX_BASE_URL` 修改。将 `camofox-browser-mcp` 加入 PATH，或用 `CAMOFOX_MCP_EXE` 指定可执行文件的绝对路径。Python 依赖中的 `mcp` 提供客户端，浏览器服务和适配器需单独准备。
 
 复制示例后，为新批次设置独立的 `run.batch_id`，按需修改抽样阶段的 `n` 和 `seed`。阶段用 `needs` 声明上游，用 `${stages.plan.artifacts.plan}` 这样的引用读取上游产物。字段名和类型严格校验，布尔值使用 `true` 或 `false`。
@@ -68,9 +68,18 @@ python -m trajectory_pipeline.orchestration.cli run -c my_batch.yaml
 
 可编辑安装下，默认批次目录为 `trajectory_pipeline/output/pipeline/<batch_id>/`。排查中断时先看 `orchestration/run.json` 台账，再用 `resume -c my_batch.yaml` 恢复同一批次。新一轮独立采集应更换批次 ID。
 
+只读检查已有 Hermes 批次，替换下方批次目录即可。命令不会启动浏览器或请求模型。退出码 0 仅表示执行验收通过，独立质量结论见 `quality_decision`。[P12 验收口径](trajectory_pipeline/docs/Hermes接入方案.md#19-p12-批次自动验收与失败归因)
+
+```powershell
+python -m trajectory_pipeline.orchestration.cli check-batch --root trajectory_pipeline/output/pipeline/parallel_001
+```
+
 | 批次内路径 | 内容 |
 | --- | --- |
 | `<task>__<run>.json` | P1 原始轨迹 |
+| `orchestration/hermes/` | 未提交的节点检查点，恢复前按 trajectory_id 核对，禁止自动重放未确认的操作 |
+| `native/` | Hermes 的 records、training、preview 和 quality 产物 |
+| `orchestration/native_audit.json` | 节点评分、任务断言与抽检清单。离线证据不足时返回 insufficient，独立裁判复核见 [Hermes 接入方案第 14 节](trajectory_pipeline/docs/Hermes接入方案.md) |
 | `refined/` | 从 P1 派生的精炼结果 |
 | `samples/` | P2 训练样本 |
 | `views/` | P3 交付视图 |

@@ -1,0 +1,19 @@
+{
+ "batch_id": "real13",
+ "items": [
+  {
+   "index": 0,
+   "run_id": "13ca9782",
+   "path": "E001__13ca9782.json",
+   "state": "complete",
+   "fingerprint": "001fdfc164893d450b1171629b830e34d8ea642b6b078183d1948f76ae35da5c"
+  },
+  {
+   "index": 1,
+   "run_id": "680f0e03",
+   "path": "T012__680f0e03.json",
+   "state": "complete",
+   "fingerprint": "3c3a7f6c29812613db1c825087befe3d18cefc568dc3647128b7e5278d646eea"
+  }
+ ]
+}

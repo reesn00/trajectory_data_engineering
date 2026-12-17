@@ -638,6 +638,7 @@ _REQUIRED_DISPOSITION_KEYS: tuple[str, ...] = (
     "not_play_site",
     "unreachable_hard",
     "no_play_control",
+    "wrong_content",
     "trailer_only",
     "trailer_suspect",
     "component_unverified",

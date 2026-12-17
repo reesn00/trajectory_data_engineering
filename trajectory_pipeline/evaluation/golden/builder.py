@@ -224,7 +224,8 @@ def _split_by_signature_class(
 #: |---|---|---|---|
 #: | ``"1"`` | 11 | 2026-10-11 | v1（manifest 与索引层都**没有**这个字段） |
 #: | ``"2"`` | 15 | 2026-10-12 | v2 – v12 |
-#: | ``"3"`` | 22 | 2026-10-25 | v13 起 |
+#: | ``"3"`` | 22 | 2026-10-25 | v13 起，P15.4 前 |
+#: | ``"4"`` | 23 | 2026-12-17 | P15.4 新增 wrong_content |
 #:
 #: ⚠️ **v13 是唯一的例外**：它冻结于 2026-10-25，那时注册表已是 21 key
 #: （22 类），但 manifest 沿用了旧常量 ``"2"``。**数据本身没问题**——
@@ -232,10 +233,8 @@ def _split_by_signature_class(
 #: 的宇宙**。冻结档不可变（方案 11 §二：改 label 走新版本，不改历史），
 #: ⇒ **盘上现有的 v13 保持 ``"2"``，本条一个字节都不动它**；
 #: 从 v14 起写 ``"3"``。
-#: ⚠️ **但**若有人用 ``--force`` **重冻** v13，manifest 会被改写成
-#: ``"3"``——那是**更对**的（那 12 类全落在 22 类宇宙内），只是**那一档
-#: 的编号变了**，跨版本对比前得知道这件事。
-LABEL_SCHEMA_VERSION = "3"
+#: 强制重新冻结将使用当前标签版本，历史档案按其原 manifest 解读。
+LABEL_SCHEMA_VERSION = "4"
 
 #: 标签宇宙：**每个版本号冻结一份**当时的合法 label 全集。
 #:
@@ -274,6 +273,15 @@ LABEL_UNIVERSES: dict[str, frozenset[str]] = {
         "not_aggregator", "aggregator_no_entries", "not_article",
         "article_no_links", "no_site_search", "site_search_no_results",
         "site_search_routed", "success",
+    }),
+    "4": frozenset({
+        "not_play_site", "unreachable_hard", "login_wall_or_blocked",
+        "no_play_control", "trailer_only", "trailer_suspect",
+        "component_unverified", "player_unverified", "subscription_wall",
+        "unresolved", "login_required", "blocked", "broken", "partial_free",
+        "not_aggregator", "aggregator_no_entries", "not_article",
+        "article_no_links", "no_site_search", "site_search_no_results",
+        "site_search_routed", "wrong_content", "success",
     }),
 }
 NEGATIVE_BRANCH_FIELDS = (  # 负样本池可直接透传的字段

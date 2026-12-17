@@ -1,0 +1,87 @@
+{
+ "collection": {
+  "negative_pool": {
+   "eligible": 0,
+   "stored": 0,
+   "missing": 0,
+   "unexpected": 0,
+   "duplicates": 0,
+   "matches": true
+  },
+  "batch_id": "real10",
+  "planned": null,
+  "started": 1,
+  "scope": "recorded_tasks",
+  "states": {
+   "complete": 1
+  },
+  "workers": 1,
+  "peak_active": null,
+  "launch_failures": {},
+  "problems": []
+ },
+ "problems": [],
+ "execution_acceptance": "passed",
+ "quality_decision": "insufficient",
+ "successful_runs": 1,
+ "training": 1,
+ "rejected": 0,
+ "execution": {
+  "elapsed_ms": 166443,
+  "requests": 3,
+  "prompt_tokens": 20750,
+  "completion_tokens": 649,
+  "latency_ms": 8459,
+  "wait_ms": 135123,
+  "polls": 32,
+  "recoveries": 0,
+  "failures": {}
+ },
+ "access_counts": {
+  "verified": 1
+ },
+ "transitions": {
+  "source_changed": 1
+ },
+ "runs": [
+  {
+   "source": "E002__75d9285e.json",
+   "task_id": "E002",
+   "run_id": "75d9285e",
+   "verified_targets": 1,
+   "business_success": true,
+   "task_branch": null,
+   "training": 1,
+   "rejected": 0,
+   "failures": {}
+  }
+ ],
+ "targets": [
+  {
+   "source": "E002__75d9285e.json",
+   "trajectory_id": "072ded3b01c344c4824f14e217cbfb21",
+   "task_id": "E002",
+   "run_id": "75d9285e",
+   "media_tracking": true,
+   "media_proof": true,
+   "playback": {
+    "expected_s": 2760,
+    "duration_s": 2633,
+    "positions_s": [
+     5.225351,
+     7.257006
+    ],
+    "frames": [
+     128,
+     178
+    ]
+   },
+   "wait_ms": 135123,
+   "polls": 32,
+   "media_lifecycle": [],
+   "rejection": null,
+   "access_diagnosis": "verified"
+  }
+ ],
+ "export": "verified"
+}

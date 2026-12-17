@@ -64,7 +64,7 @@ from typing import Any, Iterable, Literal, Mapping, Sequence
 from trajectory_pipeline import toolcatalog
 from trajectory_pipeline import outcomerules
 from trajectory_pipeline.assembler import closing, contracts, excluded
-from trajectory_pipeline.sample_gate import search_not_decided_reason
+from trajectory_pipeline.sample_gate import has_native, search_not_decided_reason
 
 #: ① 系统提示词。**随样本一起冻结**（进 P2 文件），不是渲染时读全局常量——
 #: 常量改一次，历史样本的系统提示词就全变了，而样本之间原本是可比的。
@@ -1530,6 +1530,8 @@ def split_archive_report(path: str | Path) -> SplitResult:
     # ── 采集侧退场：没进入决策的 run 产出零条 ──────────────────────
     # ⚠️ 判据走 :func:`search_not_decided_reason`——**T 侧调同一份**
     # （H-31 第 4 层 / H-33 §3.4）。这里写死一份、T 侧写死另一份就是漂。
+    if has_native(archive):
+        return SplitResult()
     if search_not_decided_reason(archive):
         # 搜索阶段没进决策的 run 产出零条**是正常形态**，不是错误：
         # 要么被反爬拦（观察是验证码页），要么搜索页采集失败（网络错误，

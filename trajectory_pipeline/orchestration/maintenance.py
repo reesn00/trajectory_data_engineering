@@ -35,6 +35,8 @@ def _members(source, steps):
         if name == "trajectory_contract":
             if step.params["format"] == "records":
                 names.add("records.jsonl")
+            elif step.params["format"] == "native":
+                names.add("native/records.jsonl")
             else:
                 names.update(p.relative_to(source).as_posix() for p in storage.views_dir(source).glob("*.json"))
         if step.spec.plugin == "task_execution":

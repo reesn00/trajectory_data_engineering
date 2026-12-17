@@ -65,20 +65,33 @@ def _check_mapping(value: Any, where: str) -> Mapping[str, Any]:
     return value
 
 
+def _expand(raw, path):
+    from trajectory_pipeline.native_traces import project_run
+    from trajectory_pipeline.sample_gate import has_native
+
+    if not has_native(raw):
+        return [dict(raw)]
+    records = project_run(dict(raw), path.name)
+    if not records:
+        raise InputError(f"{path.name} 中没有 Hermes 节点")
+    return records
+
+
 def load_record(path: Path) -> LoadedInputs:
-    """单份 ``TrajectoryRecord`` JSON。"""
+    """单份 TrajectoryRecord 或包含 Hermes 节点的 RunRecord。"""
     if not path.is_file():
         raise InputError(f"--record 文件不存在：{path}")
     raw = _check_mapping(_read_json(path), str(path))
+    records = _expand(raw, path)
     return LoadedInputs(
-        records=[dict(raw)],
+        records=records,
         provenance={"mode": "record", "record": str(path.resolve()),
-                    "records": 1},
+                    "records": len(records)},
     )
 
 
 def load_records(path: Path, limit: int | None = None) -> LoadedInputs:
-    """JSONL：一行一条 ``TrajectoryRecord``。空行跳过，坏行报行号。"""
+    """JSONL：每行一条 TrajectoryRecord 或一份 Hermes RunRecord。空行跳过，坏行报行号。"""
     if not path.is_file():
         raise InputError(f"--records 文件不存在：{path}")
     try:
@@ -93,7 +106,7 @@ def load_records(path: Path, limit: int | None = None) -> LoadedInputs:
             raw = json.loads(line)
         except json.JSONDecodeError as exc:
             raise InputError(f"{path.name}:{lineno} 不是合法 JSON：{exc}") from exc
-        records.append(dict(_check_mapping(raw, f"{path.name}:{lineno}")))
+        records.extend(_expand(_check_mapping(raw, f"{path.name}:{lineno}"), path))
     if not records:
         raise InputError(f"{path.name} 里没有任何记录")
     if limit:

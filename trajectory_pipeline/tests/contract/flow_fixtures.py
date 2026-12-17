@@ -33,7 +33,7 @@ def flow(tmp_path, monkeypatch):
     class BrowserTask:
         def __init__(self, driver, perceptor, cfg, **kwargs):
             assert cfg.max_candidates == 20 and cfg.agent_max_steps == 22
-            assert kwargs["agent_backend"].budget.max_llm_calls == 33
+            assert cfg.executor_mode == "scripted" and kwargs["hermes_target"] is None
 
         async def run(self, task_id, title, **kwargs):
             calls.append(task_id)
@@ -50,7 +50,9 @@ def flow(tmp_path, monkeypatch):
 
     monkeypatch.setattr(collection, "_driver", driver)
     monkeypatch.setattr(collection, "Orchestrator", BrowserTask)
-    return config.load("collect"), calls
+    cfg = config.load("collect")
+    cfg.stages[2].params["executor_mode"] = "scripted"
+    return cfg, calls
 
 
 def read(path):
@@ -66,7 +68,7 @@ def build(flow, monkeypatch):
         return refiner.RefineOutcome("llm", lines=("需要订阅",), call={"chunks": 1})
 
     monkeypatch.setattr(refiner, "refine_body", refine)
-    return planner.plan(config.load("collect_build")), calls
+    return planner.plan(config.load("scripted_build")), calls
 
 
 def approve(plan):
@@ -93,7 +95,7 @@ def delivery(build, monkeypatch):
 
     monkeypatch.setitem(service.SCORERS, "d2", judge)
     monkeypatch.setitem(io._SCORERS, "d2", judge)
-    return planner.plan(config.load("collect_delivery")), calls
+    return planner.plan(config.load("scripted_delivery")), calls
 
 
 async def deliver(plan):

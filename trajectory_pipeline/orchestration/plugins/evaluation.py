@@ -1,7 +1,6 @@
 """Batch scoring, Scout classification and deterministic trajectory aggregation."""
 import json
 from collections import Counter
-from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,11 +14,54 @@ from ..layout import RunLayout, confined
 from ..ledger import save
 
 
-def _judge():
-    client = judge_backend.judge_client_from_env()
-    if client is None:
-        raise ValueError("Missing judge")
-    return closing(client)
+def native_audit(ctx: StageContext) -> StageResult:
+    from trajectory_pipeline.assembler.native import export_native
+    from trajectory_pipeline.evaluation.trajectory_eval import acceptance, inputs
+    from trajectory_pipeline.evaluation.trajectory_eval.native import evaluate_paths
+
+    sources = selected_paths(ctx.root)
+    archive = ctx.inputs["p1_root"]
+    native = ctx.inputs["native_root"]
+    if set(sources) != {ctx.root / f for f in archive.files}:
+        raise ValueError("P1 selection changed")
+    folder = RunLayout(ctx.root).members("native_set")
+    with TemporaryDirectory() as tmp:
+        expected, metrics = export_native(sources, Path(tmp))
+        files = {folder / p.name for p in expected}
+        if (not files or files != {ctx.root / f for f in native.files}
+                or files != set(folder.iterdir())
+                or any(p.read_bytes() != (folder / p.name).read_bytes() for p in expected)):
+            return StageResult("failed", findings=(Finding("invalid_output", "FATAL"),))
+
+    quality = json.loads((folder / "quality.json").read_text("utf-8"))
+    rows = quality["nodes"]
+    records = inputs.load_records(folder / "records.jsonl").records if rows else []
+    report = evaluate_paths(sources, records=records)
+    summary = acceptance.summarize(acceptance.collection_summary(ctx.root), report, records)
+    statuses = Counter(t.status for t in report.trajectories)
+    review = []
+    sampled = set()
+    for row, result in zip(rows, report.trajectories, strict=True):
+        if row["rejection"] or result.veto or result.fatal or row["role"] not in sampled:
+            review.append(dict(row, status=result.status))
+            if not row["rejection"]:
+                sampled.add(row["role"])
+    path = RunLayout(ctx.root).members("native_report")
+    if path.exists():
+        raise ValueError("Unregistered native audit")
+    save(path, {
+        "batch_id": ctx.batch_id, "p1_fingerprint": archive.fingerprint,
+        "native_fingerprint": native.fingerprint, "metrics": metrics,
+        "statuses": dict(statuses), "review": review,
+        "acceptance": summary,
+        "native": report.model_metrics["native"],
+        "trajectories": [t.to_json() for t in report.trajectories],
+        "release_decision": report.release.to_json(),
+    })
+    failed = report.release.decision == "pause" or bool(metrics["rejected"])
+    undetermined = max(statuses["partial"], int(report.release.decision == "insufficient"))
+    return StageResult("failed" if failed else "passed", {"report": (path,)},
+                       metrics=dict(checked=len(rows), undetermined=undetermined, **metrics))
 
 
 def _pending(ctx, stage):
@@ -42,7 +84,7 @@ def scorers(ctx: StageContext, *, cache=None) -> StageResult:
     if path.exists():
         raise ValueError("Unregistered scores")
     dims = list(service.SCORERS)
-    with _judge() as client:
+    with judge_backend.required_judge() as client:
         ctx.checkpoint({"attempt": 1})
         options = {"cached_d2": cache} if cache is not None else {}
         summary, rows = service.evaluate(ctx.root, dims, llm_client=client, **options)
@@ -123,7 +165,7 @@ def scout_run(ctx: StageContext) -> StageResult:
         return StageResult("not_run")
     if {sid for sid, _ in expected} != {Path(f).stem for f in ctx.inputs["p2_root"].files}:
         return StageResult("failed", findings=(Finding("incomplete", "FATAL"),))
-    with _judge() as client:
+    with judge_backend.required_judge() as client:
         ctx.checkpoint({"attempt": 1})
         stats = io.run_scout(ctx.root, folder, llm_client=client, include_reasons=False)
         quota = bool(getattr(getattr(client, "breaker", None), "quota_exhausted", False))

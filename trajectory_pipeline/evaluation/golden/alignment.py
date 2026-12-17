@@ -68,6 +68,7 @@ EQUIV_CLASS: Mapping[str, str] = {
     "broken": "BROKEN_CONTENT",
     # 不是播放站 / 预告
     "not_play_site": "NOT_PLAY_SITE",
+    "wrong_content": "WRONG_CONTENT",
     "trailer_only": "TRAILER",
     "trailer_suspect": "TRAILER",
     # 发现链（2026-10-16 路径 B/C）。①′/⑤′ 的「候选类型不对」与 ①

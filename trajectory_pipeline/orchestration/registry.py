@@ -22,19 +22,29 @@ class Budget(Strict):
     max_candidates: PositiveInt
     agent_max_steps: PositiveInt
     per_site_timeout_s: float = Field(gt=0, allow_inf_nan=False)
+    hermes_wait_s: float = Field(default=180, ge=0, allow_inf_nan=False)
 
 
 class Model(Strict):
     llm_profile: Profile
 
 
+class HermesPrices(Strict):
+    input: float = Field(ge=0, allow_inf_nan=False)
+    output: float = Field(ge=0, allow_inf_nan=False)
+
+
 class Execution(Model):
+    workers: int = Field(default=1, ge=1, le=4)
     llm_profile: Literal["default", "agent"]
     executor_mode: Literal["agent", "scripted"]
     driver: Literal["camofox", "obscura"]
     perceptor: Literal["llm", "rule", "auto"]
     guard_policy: Literal["default"]
     budget: Budget
+    discovery_path: Literal["direct", "aggregator"] = "direct"
+    hermes_usd_per_million: HermesPrices | None = None
+    hermes_target_hosts: list[str] | None = Field(default=None, min_length=1)
 
 
 class Judge(Model):
@@ -115,5 +125,11 @@ DELIVERY_SPECS = (
     StageSpec("validation", "scout_verify", Strict, SCOUT | T, required_gates=("scout_aggregate",),
               handler=CHECK + "scout_verify"),
 )
-SPECS = DELIVERY_SPECS + MAINTENANCE + GOLDEN
+SPECS = DELIVERY_SPECS + (
+    StageSpec(SYNTH, "build_native", Strict, P1, {"native_root": "native_set"},
+              REVIEW, "CREATE", "REUSE", handler=BUILD + "build_native"),
+    StageSpec("evaluation", "native_audit", Strict, P1 | {"native_root": "native_set"},
+              {"report": "native_report"}, REVIEW + ("build_native",), "CREATE", "RECONCILE",
+              handler=EVAL + "native_audit"),
+) + MAINTENANCE + GOLDEN
 REGISTRY = {(spec.plugin, spec.stage): spec for spec in SPECS}

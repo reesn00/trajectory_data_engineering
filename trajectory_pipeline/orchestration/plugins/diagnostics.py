@@ -50,14 +50,24 @@ async def _contract(source, params):
             archive = review.read(path).get("source_archive")
             if archive and safe_path(source, archive).parent != source:
                 raise ValueError("轨迹来源必须位于本批目录")
-    bundle = (inputs.load_records(source / "records.jsonl") if params["format"] == "records"
-              else inputs.load_views(storage.views_dir(source), source, verify=True))
+        bundle = inputs.load_views(storage.views_dir(source), source, verify=True)
+    elif params["format"] == "native":
+        bundle = inputs.load_records(safe_path(source, "native/records.jsonl"))
+    else:
+        bundle = inputs.load_records(source / "records.jsonl")
     invalid = 0
     statuses = Counter()
     for raw in bundle.records:
         obj = record.parse_record(raw)
         if record.validate_record(obj).fatal:
             invalid += 1
+            continue
+        if obj.tool_surface.startswith("hermes-") or params["format"] == "native":
+            from trajectory_pipeline.native_traces import rejection
+
+            if params["onsite"]:
+                raise ValueError("Hermes 节点仅支持离线证据核验")
+            invalid += int(rejection(raw) is not None)
             continue
         if params["onsite"]:
             engine = build_perceptor(mode="rule", target_title=obj.title)

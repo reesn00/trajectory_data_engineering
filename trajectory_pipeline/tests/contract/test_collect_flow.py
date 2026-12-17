@@ -199,7 +199,9 @@ async def test_review_blocks_downstream(build, case, status):
 @pytest.mark.asyncio
 async def test_extend_completed_collect(build):
     plan, calls = build
-    initial = planner.plan(config.load("collect"))
+    cfg = config.load("collect")
+    cfg.stages[2].params["executor_mode"] = "scripted"
+    initial = planner.plan(cfg)
     assert (await runner.execute(initial))["decision"] == "go"
     result = await runner.execute(plan, resume=True)
     assert result["stages"]["run"]["reused"]
@@ -222,7 +224,7 @@ async def test_refine_all_failed(build, monkeypatch):
 @pytest.mark.asyncio
 async def test_refine_budget_is_shared_across_archives(build, monkeypatch):
     _, calls = build
-    cfg = config.load("collect_build")
+    cfg = config.load("scripted_build")
     cfg.stages[0].params["n"] = 2
     cfg.stages[5].params["max_calls"] = 1
     plan = planner.plan(cfg)

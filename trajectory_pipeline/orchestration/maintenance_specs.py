@@ -74,7 +74,7 @@ class Probe(Source):
 
 
 class Trajectory(Source):
-    format: Literal["records", "views"] = "records"
+    format: Literal["records", "views", "native"] = "records"
     onsite: bool = False
 
 

@@ -98,13 +98,16 @@ def inputs(plan):
         data = source_folder(plan, params["data_batch"] or source.name)
     base = workspace_files(workspace)
     inbox = files(source, ("inbox",))
-    evidence = files(data, ("scout", "samples", "views", "task_views"), flat=True)
+    folders = ("scout", "samples", "views", "task_views")
+    if params.get("format") == "native":
+        folders += ("native",)
+    evidence = files(data, folders, flat=True)
     if not (base or evidence or inbox) and plan.steps[0].spec.stage != "rubric_changelog_check":
         raise ValueError("Empty source")
     if any("pending" in Path(n).parts or ".pending" in n or ".staging-" in n for n in base):
         raise tx.Conflict("Pending freeze")
     binding = {}
-    if golden_specs.remote(plan.steps[0]) and plan.steps[0].spec.stage != "d10_judge":
+    if golden_specs.remote(plan.steps[0]) and plan.steps[0].spec.stage not in ("d10_judge", "trajectory_eval"):
         from .plugins import label_studio
         binding = label_studio.destination()
     if any(s.spec.stage == "from_scout" or (s.spec.plugin == "evaluation"
