@@ -1,101 +1,81 @@
 # trajectory_data_engineering
 
-本项目采集 Agent 在浏览器中完成任务的操作轨迹，将原始证据组装成训练样本和评审视图，并通过自动评分、黄金集和人工标注检查质量。Python 包名为 `trajectory_pipeline`。
+把浏览器任务执行转成可追溯的 Agent 训练和评估数据。管线从任务库抽样，执行搜索、站点访问和播放验证，保存原始证据（P1），再按批次配置生成训练数据、评估记录和抽检报告。Python 包名是 `trajectory_pipeline`。
 
-## 快速开始
+## 本地启动
 
-使用 Python 3.12 或更高版本。以下 PowerShell 命令在仓库根目录执行。建议使用可编辑安装，便于修改配置和查看批次输出。
+项目声明支持 Python 3.11 及以上。以下命令在仓库根目录的 PowerShell 中执行，使用 [uv](https://docs.astral.sh/uv/) 按仓库锁文件安装依赖。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-python -m trajectory_pipeline.orchestration.cli list-stages
-python -m trajectory_pipeline.orchestration.cli validate -c collect_build
-python -m trajectory_pipeline.orchestration.cli run --dry-run -c collect_eval_scout
+uv sync --locked
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli list-stages
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli validate -c collect_build
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli run --dry-run -c collect_delivery
 ```
 
-安装完成后，以上三条 CLI 命令可离线执行。`list-stages` 按插件列出阶段，`validate` 检查配置和依赖，最后一条命令应输出 `scope` 为 `native_delivery` 的 8 阶段计划。预演不会启动浏览器、调用模型或创建该批次的输出目录。
+安装完成后，后三条命令可离线执行。`list-stages` 列出已注册阶段，`validate` 校验配置与依赖，最后一条应输出 `scope: native_delivery` 的 8 阶段计划。预演不启动浏览器、不调用模型，也不创建批次目录。
 
-## 架构与数据流
+## 选择批次配置
 
-编排器读取 YAML，按注册表校验每个阶段的参数和输入，生成计划，再顺序调用插件。Agent 决定如何探索页面，执行器控制步数、模型调用次数、超时和终止条件。证据不足时，执行器按规则拦截或记录失败。
-
-```text
-任务抽样 → 环境预检 → 浏览器执行 → P1 原始存档
-                                  ├─ Hermes → 人工复核 → 原生训练与评估视图 → 证据审计
-                                  └─ scripted → 精炼 → 旧样本和视图 → 旧评分与 Scout
-```
-
-| 模块 | 职责 |
-| --- | --- |
-| [orchestration](trajectory_pipeline/orchestration/) | `config.py` 解析配置，`registry.py` 注册阶段，`planner.py` 检查依赖，`runner.py` 调度插件并记录执行状态 |
-| [taskgen](trajectory_pipeline/taskgen/) | 从任务库和 persona 画像库抽样，生成可执行计划 |
-| [collection.py](trajectory_pipeline/collection.py)、[executor](trajectory_pipeline/executor/) | 组织采集批次，通过浏览器驱动执行动作，保存观察、回执和终止原因 |
-| [perception](trajectory_pipeline/perception/)、[rationale](trajectory_pipeline/rationale/) | 提供规则和模型判定、终局验收及动作理由一致性检查 |
-| [refine](trajectory_pipeline/refine/)、[assembler](trajectory_pipeline/assembler/)、[synthesis.py](trajectory_pipeline/synthesis.py) | 模型选择正文行，代码从原文重建内容、切分样本并生成视图 |
-| [storage](trajectory_pipeline/storage/)、[projection.py](trajectory_pipeline/projection.py) | 读写交付视图和清单，统一样本与视图的字段投影 |
-| [evaluation](trajectory_pipeline/evaluation/) | 自动评分、黄金集校准、Scout 抽检及 Label Studio 标注交换 |
-| `common`、`llm`、`toolcatalog`、`outcomerules` | 共享文本处理、模型客户端、工具声明与结果判定规则 |
-
-P1 保留原始证据。精炼结果单独存放，可用同一份 P1 和已有精炼结果重建交付物。执行器主动推送的回执属于观察，Agent 主动发起的读取才计入训练动作。
-
-## 配置与运行
-
-`-c` 接受[内置配置](trajectory_pipeline/orchestration/configs/)的文件名（省略扩展名）或 YAML 文件路径。
+`-c` 接受 [内置配置](trajectory_pipeline/orchestration/configs/) 的名称（省略 `.yaml`）或 YAML 文件路径。
 
 | 配置 | 用途 |
 | --- | --- |
-| [collect](trajectory_pipeline/orchestration/configs/collect.yaml) | 采集原始轨迹 |
-| [collect_build](trajectory_pipeline/orchestration/configs/collect_build.yaml) | 复核后导出 Hermes 原生训练集、评估记录和批次报告 |
-| [collect_eval_scout](trajectory_pipeline/orchestration/configs/collect_eval_scout.yaml) | 原生交付校验、节点证据评估和抽检清单，与 collect_delivery 同阶段 |
-| [scripted_delivery](trajectory_pipeline/orchestration/configs/scripted_delivery.yaml) | 仅脚本采集，保留旧格式的评分与 Scout 流程 |
+| [collect](trajectory_pipeline/orchestration/configs/collect.yaml) | Hermes 采集与 P1 存档检查 |
+| [collect_build](trajectory_pipeline/orchestration/configs/collect_build.yaml) | 采集、证据复核、原生数据导出和 P1 报告 |
+| [collect_delivery](trajectory_pipeline/orchestration/configs/collect_delivery.yaml) | 在上述流程后校验导出文件、评估节点证据并生成抽检清单 |
+| [collect_eval_scout](trajectory_pipeline/orchestration/configs/collect_eval_scout.yaml) | 与 `collect_delivery` 使用同一套阶段，内置批次 ID 不同 |
+| [scripted_delivery](trajectory_pipeline/orchestration/configs/scripted_delivery.yaml) | 脚本采集，生成 P2/P3/T，执行 Rubric 评分与 Scout 抽检 |
 
-真实采集会访问外部站点并消耗模型额度。以 `collect_build` 为例，先准备以下服务。
+## 运行真实采集
 
-- **模型**。在进程环境中设置 `TRAJECTORY_LLM_BASE_URL`、`TRAJECTORY_LLM_MODEL` 和 `TRAJECTORY_LLM_API_KEY`。配置解析器会拒绝疑似凭据，请将密钥保留在环境变量中。
-- **Hermes**。Agent 批次使用独立 Hermes 仓库，要求 Git HEAD 为 `b692dd169daf51821ea42d57d12e4f5aa5402f41` 及已核验的官方 Camofox 插件 1.2.2。设置 `TRAJECTORY_HERMES_REPO`、`TRAJECTORY_HERMES_PYTHON`、`TRAJECTORY_HERMES_CAMOFOX_PLUGIN` 和逗号分隔的授权主机列表 `TRAJECTORY_HERMES_TARGET_HOSTS`。也可在 run 参数中用 `hermes_target_hosts` 指定列表。详见 [Hermes 接入方案](trajectory_pipeline/docs/Hermes接入方案.md)。
-- **浏览器**。启动 Camofox 服务，默认地址为 `http://localhost:9377`，可通过 `CAMOFOX_BASE_URL` 修改。将 `camofox-browser-mcp` 加入 PATH，或用 `CAMOFOX_MCP_EXE` 指定可执行文件的绝对路径。Python 依赖中的 `mcp` 提供客户端，浏览器服务和适配器需单独准备。
+真实采集会访问外部站点并使用模型额度。运行 Hermes 配置前准备以下依赖。
 
-复制示例后，为新批次设置独立的 `run.batch_id`，按需修改抽样阶段的 `n` 和 `seed`。阶段用 `needs` 声明上游，用 `${stages.plan.artifacts.plan}` 这样的引用读取上游产物。字段名和类型严格校验，布尔值使用 `true` 或 `false`。
+- **模型服务**。在进程环境中设置 `TRAJECTORY_LLM_BASE_URL`、`TRAJECTORY_LLM_MODEL` 和 `TRAJECTORY_LLM_API_KEY`。将密钥保留在环境变量中。
+- **Camofox**。启动浏览器服务，按需通过 `CAMOFOX_BASE_URL` 覆盖默认本地地址。预检还需要 MCP 适配器：将 `camofox-browser-mcp` 加入 PATH，或通过 `CAMOFOX_MCP_EXE` 指定其绝对路径。
+- **Hermes**。设置 `TRAJECTORY_HERMES_REPO`、`TRAJECTORY_HERMES_PYTHON`、`TRAJECTORY_HERMES_CAMOFOX_PLUGIN`，并通过逗号分隔的 `TRAJECTORY_HERMES_TARGET_HOSTS` 或采集阶段的 `params.hermes_target_hosts` 声明授权主机。预检会核验 Hermes 提交和 Camofox 插件指纹。见 [Hermes 接入方案](trajectory_pipeline/docs/Hermes接入方案.md)和[系统变量](trajectory_pipeline/docs/系统变量.md)。
 
-```powershell
-Copy-Item trajectory_pipeline/orchestration/configs/collect_build.yaml my_batch.yaml
-# 编辑 my_batch.yaml 后检查计划，确认服务就绪再执行 run
-python -m trajectory_pipeline.orchestration.cli validate -c my_batch.yaml
-python -m trajectory_pipeline.orchestration.cli run -c my_batch.yaml
-```
-
-可编辑安装下，默认批次目录为 `trajectory_pipeline/output/pipeline/<batch_id>/`。排查中断时先看 `orchestration/run.json` 台账，再用 `resume -c my_batch.yaml` 恢复同一批次。新一轮独立采集应更换批次 ID。
-
-只读检查已有 Hermes 批次，替换下方批次目录即可。命令不会启动浏览器或请求模型。退出码 0 仅表示执行验收通过，独立质量结论见 `quality_decision`。[P12 验收口径](trajectory_pipeline/docs/Hermes接入方案.md#19-p12-批次自动验收与失败归因)
+复制配置，在副本中设置新的 `run.batch_id`，按需调整抽样阶段的 `n` 和 `seed`，再执行校验和采集。
 
 ```powershell
-python -m trajectory_pipeline.orchestration.cli check-batch --root trajectory_pipeline/output/pipeline/parallel_001
+Copy-Item trajectory_pipeline/orchestration/configs/collect_delivery.yaml outputs/my_batch.yaml
 ```
 
-| 批次内路径 | 内容 |
+```powershell
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli validate -c outputs/my_batch.yaml
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli run -c outputs/my_batch.yaml
+```
+
+## 查看产物和恢复批次
+
+在源码工作区运行时，批次默认写入 `trajectory_pipeline/output/pipeline/<batch_id>/`。
+
+| 路径 | 内容 |
 | --- | --- |
-| `<task>__<run>.json` | P1 原始轨迹 |
-| `orchestration/hermes/` | 未提交的节点检查点，恢复前按 trajectory_id 核对，禁止自动重放未确认的操作 |
-| `native/` | Hermes 的 records、training、preview 和 quality 产物 |
-| `orchestration/native_audit.json` | 节点评分、任务断言与抽检清单。离线证据不足时返回 insufficient，独立裁判复核见 [Hermes 接入方案第 14 节](trajectory_pipeline/docs/Hermes接入方案.md) |
-| `refined/` | 从 P1 派生的精炼结果 |
-| `samples/` | P2 训练样本 |
-| `views/` | P3 交付视图 |
-| `task_views/` | T 任务视图，每次运行一份 |
+| `plan.json`、`<task>__<run>.json` | 抽样计划与 P1 原始存档 |
+| `orchestration/run.json`、`orchestration/collection.json` | 阶段台账与采集台账 |
+| `orchestration/review.json` | 证据复核单。待复核时，阶段状态为 `paused` |
+| `native/records.jsonl`、`native/training.jsonl` | Hermes 节点评估记录与训练消息 |
+| `native/preview.jsonl`、`native/quality.json` | 合格的测试样例与节点导出检查结果 |
+| `orchestration/p1_report.json`、`orchestration/native_audit.json` | P1 批次汇总与原生交付审计 |
+| `refined/`、`samples/`、`views/`、`task_views/`、`scout/` | 脚本交付的精炼结果、P2/P3/T 与 Scout 产物 |
 
-## 开发与验证
-
-使用支持 `--group` 的 pip，在上述虚拟环境中安装开发依赖。测试共用临时目录，请串行运行。
+先从 `orchestration/run.json` 找最早未通过的阶段。证据复核暂停时，按 P1 填写复核单，再使用同一份配置恢复。验收已有 Hermes 批次时，将下面的 `my_batch` 替换为实际批次目录名。
 
 ```powershell
-python -m pip install --group dev
-python -m pytest -q trajectory_pipeline/tests/contract/test_orchestration.py
-python -m pytest -q
-python -m build --no-isolation
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli resume -c outputs/my_batch.yaml
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli check-batch --root trajectory_pipeline/output/pipeline/my_batch
 ```
 
-运行时依赖为 HTTPX、MCP、Pydantic 和 PyYAML。开发组包含 pytest、pytest-asyncio、build 和 Hatchling。发布包只包含运行代码、编排配置、任务和画像库、评分标准及标注模板。研究脚本、测试、黄金集数据和运行输出留在源码工作区。
+`check-batch` 只读本地证据。退出码 0 表示 `execution_acceptance` 通过，训练数据质量看单独的 `quality_decision` 字段。
 
-包内统一使用 `trajectory_pipeline` 包路径，外部系统通过 MCP 或 HTTP 对接。扩展阶段时同步检查[阶段注册表](trajectory_pipeline/orchestration/registry.py)、[插件实现](trajectory_pipeline/orchestration/plugins/)和示例配置。详见[架构总览](trajectory_pipeline/docs/架构总览.md)和[系统变量](trajectory_pipeline/docs/系统变量.md)。
+## 开发与测试
+
+在仓库根目录串行运行测试。测试目录与依赖组定义见 [pyproject.toml](pyproject.toml)。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q trajectory_pipeline/tests/contract/test_hermes_cutover.py
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+模块边界、批次状态和数据来源见[架构总览](trajectory_pipeline/docs/架构总览.md)。评估口径见[在线视频场景 Rubric](trajectory_pipeline/evaluation/scorers/在线视频场景rubric.md)。
