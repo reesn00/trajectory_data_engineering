@@ -39,8 +39,9 @@ from trajectory_pipeline.executor.branches import (
 from trajectory_pipeline.executor.browser import access_surface
 from trajectory_pipeline.executor.dom import DEFAULT_MAX_CHARS, detect_block
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, FailClosed, intercept
-from trajectory_pipeline.executor.browser.page_driver import DriverSessionError
+from trajectory_pipeline.executor.browser.page_driver import DriverError, DriverSessionError
 from trajectory_pipeline.executor.hermes_pilot import visit_hermes, visit_player
+from trajectory_pipeline.executor.hermes_routes import HermesRoutes, same_search_page, select_entries
 from trajectory_pipeline.executor.hermes_runtime import HermesRuntime, _allowed
 from trajectory_pipeline.executor.mode import AGENT, EXECUTOR_MODES
 from trajectory_pipeline.executor.steps import (
@@ -56,6 +57,7 @@ from trajectory_pipeline.executor.steps.aggregator import IntermediateResult
 from trajectory_pipeline.executor.steps.search import Candidate
 from trajectory_pipeline import toolcatalog
 from trajectory_pipeline.outcomerules import minimum_output_urls, reported_urls
+from trajectory_pipeline.outcomerules.seasons import season_number, season_summary, season_targets
 from trajectory_pipeline.perception import questions
 from trajectory_pipeline.common.elements import element_json
 from trajectory_pipeline.common.field_limits import (
@@ -233,8 +235,11 @@ class RunConfig:
     #: ``executor_mode`` 会诚实写着 ``"scripted"``，A/B 对比那天没人
     #: 分得清那是没灰度还是打错了字。
     executor_mode: str = "scripted"
+    season_search_limit: int = 5
 
     def __post_init__(self) -> None:
+        if type(self.season_search_limit) is not int or self.season_search_limit < 0:
+            raise ValueError("season_search_limit 必须为非负整数")
         if self.discovery_path not in DISCOVERY_PATHS:
             raise ValueError(
                 f"未知发现路径 {self.discovery_path!r}；可用：{DISCOVERY_PATHS}。"
@@ -534,6 +539,7 @@ class RunRecord:
     #: 由 :func:`~trajectory_pipeline.evaluation.cli.evaluate` 归入「未标注」
     #: 并退回到缺件代理——**代理明确标注为代理**，不冒充身份。
     schema_version: str = SCHEMA_VERSION
+    season_searches: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """拷一份 provenance，不留对入参的引用。
@@ -560,7 +566,7 @@ class RunRecord:
 
     @property
     def succeeded(self) -> bool:
-        """**任务级**成功——取**末条结论**（裁定 ②，2026-11-25 · 13 号 §P0-3）。
+        """任务级成功。显式逐季计划检查汇总，其余取末条结论。
 
         ⚠️ **旧口径是 ``any(v.success for v in self.visits)``**，那是错的：
         一条「先开到播放页、后来又在站内换页失败」的轨迹会被算作成功，
@@ -577,6 +583,8 @@ class RunRecord:
         """
         if self.provenance.get("task_scope") in {"aggregate", "unknown_title"}:
             return False
+        if self.run_config.get("season_targets"):
+            return bool(self.to_json()["ledger"]["season_delivery"].get("complete"))
         last = self.lead_outcome
         if last is None or last.branch is not None:
             return False
@@ -612,6 +620,39 @@ class RunRecord:
         ``driver`` 折算，认不出的 ``driver`` 在那一步**抛**。
         """
         vocabulary = _vocabulary_of_run(self)
+        visits = [
+            {
+                "url": v.candidate.url,
+                **_native_visit_json(v),
+                "landed_url": v.landed_url,
+                "success": v.success,
+                "notes": list(v.notes or []),
+                "steps": [
+                    s.to_json(_obs_json, vocabulary) for s in v.steps.steps
+                ],
+                "site_obs": _obs_json(v.site_obs),
+                "player_obs": _obs_json(v.player_obs),
+                # 站点单元的终局反思（INC46），与 steps 平级。
+                "reflection": dict(v.reflection) if v.reflection else None,
+                # 站内搜索结果（2026-10-16 路径 B/C）。None = 没走
+                # 站内搜索（direct / 深层候选），与「走了但
+                # fail-closed」不同物。
+                "search": v.search.to_json() if v.search else None,
+            }
+            for v in self.visits
+        ]
+        outcomes = [o.to_json() for o in self.ledger.outcomes] if self.ledger else []
+        ledger = self.ledger.summary() if self.ledger else None
+        if self.run_config.get("season_targets"):
+            if ledger is None:
+                ledger = {}
+            if self.season_searches:
+                ledger["season_searches"] = list(self.season_searches)
+            ledger["season_delivery"] = season_summary(dict(
+                title=self.title, task_id=self.task_id, user_prompt=self.user_prompt,
+                judgement_trustworthy=self.judgement_trustworthy, search_blocked=self.search_blocked,
+                run_config=self.run_config, provenance=self.provenance, visits=visits, outcomes=outcomes,
+            ))
         return {
             "schema_version": self.schema_version,
             "task_id": self.task_id,
@@ -699,34 +740,13 @@ class RunRecord:
                 for ir in self.intermediates
             ],
             "candidates": [
-                {"url": c.url, "text": c.text, "rank": c.rank, "host": c.host}
+                {"url": c.url, "text": c.text, "rank": c.rank, "host": c.host,
+                 **({"origin": c.origin, "parent": c.parent} if c.origin in ("hermes_search", "season_search") else {})}
                 for c in self.candidates
             ],
-            "visits": [
-                {
-                    "url": v.candidate.url,
-                    **_native_visit_json(v),
-                    "landed_url": v.landed_url,
-                    "success": v.success,
-                    "notes": list(v.notes or []),
-                    "steps": [
-                        s.to_json(_obs_json, vocabulary) for s in v.steps.steps
-                    ],
-                    "site_obs": _obs_json(v.site_obs),
-                    "player_obs": _obs_json(v.player_obs),
-                    # 站点单元的终局反思（INC46），与 steps 平级。
-                    "reflection": dict(v.reflection) if v.reflection else None,
-                    # 站内搜索结果（2026-10-16 路径 B/C）。None = 没走
-                    # 站内搜索（direct / 深层候选），与「走了但
-                    # fail-closed」不同物。
-                    "search": v.search.to_json() if v.search else None,
-                }
-                for v in self.visits
-            ],
-            "ledger": self.ledger.summary() if self.ledger else None,
-            "outcomes": [
-                o.to_json() for o in (self.ledger.outcomes if self.ledger else [])
-            ],
+            "visits": visits,
+            "ledger": ledger,
+            "outcomes": outcomes,
         }
 
 
@@ -1392,7 +1412,12 @@ class Orchestrator:
         if self._hermes_pilot:
             record.run_config["intermediate_runtime"] = "hermes"
             record.run_config["hermes_intermediate_hosts"] = sorted(self._hermes_pilot.allowed_hosts)
+        seasons = ()
         if self._hermes_target:
+            if task_scope not in {"aggregate", "unknown_title"}:
+                seasons = season_targets(user_prompt)
+                if seasons:
+                    record.run_config["season_targets"] = list(seasons)
             record.run_config["target_runtime"] = "hermes"
             record.run_config["hermes_target_hosts"] = sorted(self._hermes_target.allowed_hosts)
         # P0-1：感知层的调用汇入同一个账本（同一个 list 对象，``_ask``
@@ -1557,16 +1582,25 @@ class Orchestrator:
                 f"未取到 {self._cfg.engine} 的结果标题（{title_why}）"
                 f"——判断点 ① 将因输入不含片名而 fail-closed"
             )
+        direct = self._cfg.discovery_path == "direct" and self._hermes_target is not None
         record.candidates = search_step.extract_candidates(
             record.search_obs,
             engine=self._cfg.engine,
-            limit=self._cfg.max_candidates,
+            limit=len(record.search_obs.links) if direct else self._cfg.max_candidates,
+            **({"defer_host_dedup": True} if direct else {}),
             stats=record.candidate_filter,
             titles=titles,
         )
         entry_runtime = (self._hermes_pilot if self._cfg.discovery_path == "aggregator"
                          else self._hermes_target if self._cfg.discovery_path == "direct" else None)
-        if entry_runtime:
+        if direct:
+            record.candidates = select_entries(
+                record.candidates, entry_runtime.allowed_hosts,
+                record.title if task_scope not in {"aggregate", "unknown_title"} else "",
+                self._cfg.max_candidates, record.candidate_filter,
+                seasons=seasons, per_host=self._cfg.max_per_host,
+            )
+        elif entry_runtime:
             allowed = [c for c in record.candidates if _allowed(c.url, entry_runtime.allowed_hosts)]
             if len(allowed) != len(record.candidates):
                 record.candidate_filter["hermes_out_of_scope"] = len(record.candidates) - len(allowed)
@@ -1574,7 +1608,8 @@ class Orchestrator:
         log.info("[%s] 环节① 取回候选 %d 个（links=%d，过滤记账 %s）",
                  task_id, len(record.candidates),
                  len(record.search_obs.links), dict(record.candidate_filter))
-        if not record.candidates:
+        can_search = direct and seasons and self._cfg.season_search_limit > 0
+        if not record.candidates and not can_search:
             log.warning("[%s] 搜索页未提取到候选，run 提前结束", task_id)
             record.warnings.append(
                 f"搜索页未提取到候选（links={len(record.search_obs.links)}, "
@@ -1675,7 +1710,7 @@ class Orchestrator:
         # ``record.reflection``（P0-4）。这里不再重复调用——原位置在
         # 候选定稿之后，但反思的 payload 不含候选，数据依赖没有变化。
 
-        if not record.candidates:
+        if not record.candidates and not can_search:
             log.warning("[%s] 分类+过滤后无候选（原有 %d 个，来源 %s），"
                         "run 提前结束",
                         task_id, n_candidates, record.candidate_source)
@@ -1696,7 +1731,24 @@ class Orchestrator:
         # 子候选豁免（同一 host 的多入口是那条路径的设计口径）。
         host_counts: dict[str, int] = {}
         skipped_urls: list[str] = []
-        for candidate in record.candidates:
+        routes = None
+        if self._hermes_target is not None:
+            routes = HermesRoutes(record.candidates, self._hermes_target.allowed_hosts,
+                                  self._cfg.max_candidates, self._cfg.max_per_host)
+        missing = list(seasons)
+        queue = routes.queue if routes else record.candidates
+        index = -1
+        while True:
+            index += 1
+            if index >= len(queue):
+                if not can_search or not await self._extend_season_queue(record, ledger, routes, host_counts, missing):
+                    break
+            candidate = queue[index]
+            target_season = None
+            if routes and missing:
+                candidate = routes.prioritize_season(index, record.title, missing, host_counts)
+                hint = season_number(record.title, candidate.text)
+                target_season = hint if hint in missing else missing[0]
             if (
                 task_scope not in {"aggregate", "unknown_title"}
                 and self._cfg.stop_after_success
@@ -1706,8 +1758,11 @@ class Orchestrator:
             # 子候选（origin="site_search"）**不再触发**站内搜索：
             # 它们是站内搜索派发的深层页，再搜就是循环派发——
             # 「首页→搜索→结果页又含首页链接」的形态真会出现。
+            alternatives = routes.options(index, host_counts, record.title) if routes else []
             result = await self._visit_guarded(
                 candidate, ledger, record,
+                **({"alternatives": alternatives} if alternatives else {}),
+                **({"target_season": target_season} if target_season else {}),
                 allow_site_search=(
                     allow_site_search and candidate.origin != "site_search"
                 ),
@@ -1717,6 +1772,15 @@ class Orchestrator:
                 ),
                 max_per_host=self._cfg.max_per_host,
             )
+            if candidate.origin == "season_search" and result.hermes_trace:
+                result.hermes_trace["meta"]["season_search_step"] = next(
+                    s["step"] for s in record.season_searches if s["url"] == candidate.parent
+                )
+            if routes:
+                branch = (_outcome_json_for(record, result) or {}).get("branch", "")
+                routes.advance(index, result, alternatives, host_counts, confirmed_branch=branch)
+                routes.discover(result, record.title, host_counts, record.candidates,
+                                22 if self._cfg.agent_max_steps is None else self._cfg.agent_max_steps)
             if result.skipped_reason:
                 # 「跳过」不是一条结论：不进 visits / outcomes / 负样本池，
                 # 只记账。它已经导航过一次（要拿落地 host），所以不是零成本。
@@ -1747,6 +1811,11 @@ class Orchestrator:
             # 头上（``candidate`` 字段仍能分辨，但 ts 会说谎）。
             _stamp_llm_calls(record.llm_calls)
             record.visits.append(result)
+            if seasons:
+                delivery = record.to_json()["ledger"]["season_delivery"]
+                missing = delivery["missing"]
+                if not missing:
+                    break
             log.info("[%s] 环节② %s → %s%s", task_id, candidate.url,
                      (outcome or {}).get("branch") or "无记账分支",
                      "（成功）" if result.success else "")
@@ -2002,6 +2071,84 @@ class Orchestrator:
         _record_writer_call(record, reflect, "reflection", started_at, candidate)
         return result
 
+    async def _extend_season_queue(self, record, ledger, routes, counts, missing):
+        if len(record.candidates) >= routes.limit:
+            return False
+        if routes.per_host and all(counts.get(host, 0) >= routes.per_host for host in routes.hosts):
+            return False
+        searched = {s["season"] for s in record.season_searches}
+        for season in missing:
+            if len(record.season_searches) >= self._cfg.season_search_limit:
+                break
+            query = search_step.build_query(f"{record.title} 第{season}季")
+            if season in searched or query == record.query:
+                continue
+            if not await self._search_season(record, ledger, routes, counts, season):
+                return False
+            if routes.enqueue_season(record.candidates, counts, [season]):
+                return True
+        return routes.enqueue_season(record.candidates, counts, missing)
+
+    async def _search_season(self, record, ledger, routes, counts, season):
+        query = search_step.build_query(f"{record.title} 第{season}季")
+        url = search_step.search_url(query, self._cfg.engine)
+        entry = dict(season=season, query=query, url=url, step=len(record.steps.steps), added=[], filters={})
+        record.season_searches.append(entry)
+        step = record.steps.act(actions.Action(tool="goto", params={"url": url}, origin="infrastructure"))
+        try:
+            async with asyncio.timeout(self._cfg.per_site_timeout_s):
+                await self._driver.goto(url)
+                obs = await self._driver.observe(max_chars=self._cfg.max_chars)
+                verdict = intercept(obs)
+                if verdict in BLOCK_VERDICTS or not same_search_page(url, obs.url):
+                    record.steps.settle(step, obs)
+                    entry["status"] = verdict.value if verdict in BLOCK_VERDICTS else "unexpected_search_page"
+                    record.gatekeeper_events.append(dict(
+                        stage="season_search", verdict=entry["status"], reason=query,
+                        disposition=FailClosed(reason="补搜未取得可用的搜索页").to_event(),
+                    ))
+                    return False
+                titles, why = await self._result_titles()
+        except DriverSessionError:
+            raise
+        except (DriverError, TimeoutError, OSError) as exc:
+            entry["status"] = "search_error"
+            record.steps.settle(step, error=type(exc).__name__)
+            record.warnings.append(f"第{season}季补搜失败 {type(exc).__name__}")
+            return False
+
+        # 只使用能随本步存档的链接，避免离线复核时找不到候选出处。
+        limit = OBS_READ_LINK_LIMIT if obs.read == "links" else OBS_LINK_LIMIT
+        obs = dataclasses.replace(obs, links=tuple(
+            dataclasses.replace(link, text=(search_step.title_for(titles, link.href) or link.text)[:OBS_LINK_TEXT_LIMIT])
+            for link in obs.links[:limit]
+        ))
+        record.steps.settle(step, obs)
+        if why:
+            record.warnings.append(f"第{season}季补搜未取得结果标题，沿用链接文本。{why}")
+        candidates = search_step.extract_candidates(
+            obs, engine=self._cfg.engine, limit=len(obs.links), defer_host_dedup=True, stats=entry["filters"],
+        )
+        fresh = routes.season_candidates(
+            candidates, record.title, season, counts, record.candidates, entry["filters"],
+        )
+        if not fresh:
+            entry["status"] = "empty"
+            return True
+        # 分类只读取本轮搜索页，原始搜索观察和已派发队列不能被覆盖。
+        view = dataclasses.replace(record, search_obs=obs, candidates=fresh)
+        self._bind_perception_candidate(url)
+        try:
+            approved = await asyncio.to_thread(self._classify_candidates, view, ledger)
+        finally:
+            self._bind_perception_candidate("")
+        _stamp_llm_calls(record.llm_calls)
+        entry["classification"] = view.candidate_source
+        pending = [item for item in approved if item in fresh]
+        entry["status"] = "pending" if pending else "filtered"
+        routes.season_pending[season] = (entry, pending)
+        return True
+
     async def _result_titles(self) -> tuple[Mapping[str, str], str]:
         """取当前搜索页的「结果标题 ↔ URL」。返回 ``(映射, 失败原因)``。
 
@@ -2020,6 +2167,8 @@ class Orchestrator:
             return {}, f"{self._cfg.engine} 未登记结果标题选择器"
         try:
             extracted = await self._driver.extract(fields)
+        except DriverSessionError:
+            raise
         except Exception as exc:
             return {}, f"browser_extract 失败 {type(exc).__name__}: {exc}"
         titles = search_step.result_titles(extracted)
@@ -2170,6 +2319,8 @@ class Orchestrator:
         title: str = "",
         host_counts: dict[str, int] | None = None,
         max_per_host: int = 0,
+        alternatives: list[dict] | None = None,
+        target_season: int | None = None,
     ) -> visit_step.VisitResult:
         """单站点遍历的超时与异常兜底。**两种模式的兜底是同一套**。
 
@@ -2195,12 +2346,13 @@ class Orchestrator:
                         self._hermes_target, self._perceptor, ledger, result,
                         task_id=record.task_id, title=title,
                         goal=record.user_prompt if record.provenance.get("task_scope") else "",
+                        task_prompt=record.user_prompt or "", target_season=target_season,
                         minimum=minimum_output_urls(record.provenance.get("output_contract")) or 0,
                         steps=22 if self._cfg.agent_max_steps is None else self._cfg.agent_max_steps,
                         wait_s=self._cfg.hermes_wait_s,
                         seconds=self._cfg.per_site_timeout_s, host_counts=host_counts,
                         max_per_host=max_per_host, events=record.gatekeeper_events,
-                        calls=record.llm_calls,
+                        calls=record.llm_calls, alternatives=alternatives,
                     ),
                     timeout=self._cfg.per_site_timeout_s,
                 )

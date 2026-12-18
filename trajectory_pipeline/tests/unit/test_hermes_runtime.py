@@ -55,6 +55,18 @@ def test_usage_preserves_unknown_cost():
 
 
 @pytest.mark.asyncio
+async def test_completed_trace_binds_dispatched_url(worker, monkeypatch):
+    async def finish(job):
+        return dict(trajectory_id=job["trajectory_id"], task_id=job["task_id"], title=job["title"],
+                    tool_surface="hermes-player-1", meta={}, llm_calls=[], messages=[])
+
+    monkeypatch.setattr(worker, "_execute", finish)
+    trace = await worker.run(dict(JOB, node="player"))
+    assert trace["meta"]["status"] == "completed"
+    assert trace["meta"]["entry_url"] == JOB["url"]
+
+
+@pytest.mark.asyncio
 async def test_timeout_retains_last_snapshot_and_prevents_replay(worker, monkeypatch):
     async def hang(job):
         path = Path(job["checkpoint"])

@@ -370,7 +370,7 @@ def task_conclusion(
     *,
     exclude: Sequence[int] | set[int] = (),
 ) -> TaskConclusion:
-    """一条轨迹的**任务级结论**（owner 裁定 ②：看最后一个结论）。
+    """任务级结论。显式逐季计划检查汇总及访问排除，其余看末条结论。
 
     取 ``outcomes[]`` 的**末条**——那是记账顺序上的最后一条决策，
     也就是这条轨迹「最后的结论」。
@@ -401,6 +401,24 @@ def task_conclusion(
             reason="站点证据已保留，跨站交付条件待复核",
         )
     dropped = {int(i) for i in exclude}
+    if (archive.get("run_config") or {}).get("season_targets"):
+        from .seasons import search_reference, season_summary
+
+        delivery = season_summary(archive)
+        sources = delivery.get("sources", [])
+        removed = {o.get("site_url") for i, o in enumerate(outcomes) if i in dropped}
+        complete = (delivery.get("complete") and delivery == (archive.get("ledger") or {}).get("season_delivery")
+                    and not any(archive["visits"][s["visit"]]["url"] in removed
+                                or search_reference(archive, archive["visits"][s["visit"]]) == {}
+                                for s in sources))
+        selected = [{"url": s["url"], "why": s["heading"]} for s in sources]
+        report = {"reached": True, "selected": selected, "why": "逐季核验播放入口"}
+        return TaskConclusion(
+            branch=None if complete else UNRESOLVED,
+            outcome={"branch": None, "report": report} if complete else None,
+            index=-1, total=len(outcomes), excluded=len(dropped),
+            reason="逐季播放入口已验证" if complete else "逐季入口或观看权益仍待核验",
+        )
     if not outcomes:
         return TaskConclusion(
             branch=UNRESOLVED,

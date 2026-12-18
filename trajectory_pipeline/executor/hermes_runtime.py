@@ -142,6 +142,7 @@ class HermesRuntime:
             if not self.circuit_open:
                 self._failures = 0
         trace["meta"].update(
+            entry_url=job["url"],
             elapsed_ms=round((time.monotonic() - started) * 1000),
             usage=usage_summary(trace["llm_calls"], self.rates),
             hermes_revision=HERMES_REVISION, plugin_version=PLUGIN_VERSION,

@@ -10,12 +10,19 @@ from urllib.parse import urljoin, urlsplit
 
 from trajectory_pipeline.executor.branches import media_signal_evidence
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, Verdict, intercept
-from trajectory_pipeline.executor.hermes_access import page_barrier
+from trajectory_pipeline.executor.hermes_access import (
+    ROUTE_FAILURES,
+    environment_signal,
+    page_barrier,
+    search_entry,
+    unavailable_redirect,
+)
 from trajectory_pipeline.executor.hermes_lifecycle import (
     LIFECYCLE_JS,
     lifecycle_snapshot,
     lifecycle_summary,
 )
+from trajectory_pipeline.executor.hermes_wait import WaitMonitor
 from trajectory_pipeline.executor.probe.media_probe import (
     MEDIA_PROBE_JS,
     PROBE_WAIT_S,
@@ -25,9 +32,13 @@ from trajectory_pipeline.perception.base import Observation
 from trajectory_pipeline.perception.rule_perceptor import (
     block_side_evidence,
     edge_challenge_evidence,
+    login_gate_evidence,
     paywall_evidence,
+    paywall_price_evidence,
     subscription_wall_evidence,
 )
+
+_GENERIC_TITLES = {"", "腾讯视频", "爱奇艺", "爱奇艺-在线视频网站-海量正版高清视频在线观看"}
 
 INIT_FAILURES = {
     "page_loading": "player_load_timeout",
@@ -35,6 +46,11 @@ INIT_FAILURES = {
     "player_removed": "player_media_removed",
     "frame_pending": "player_frame_unverified",
     "media_pending": "media_not_ready",
+}
+
+RECOVERABLE_FAILURES = ROUTE_FAILURES | frozenset(INIT_FAILURES.values()) | {
+    "external_results", "no_progress", "wait_exhausted", "ref_retries_exhausted",
+    "encrypted_playback_unsupported", "offer_unverified", "unstable_media", "media_stalled", "media_unobservable",
 }
 
 PLAYER_TOOL = {
@@ -85,16 +101,23 @@ _PRIMARY = """(() => {
   });
   const video=document.querySelectorAll('video,audio')[index];
   if (!video) return {index,source,position,duration:null,mount};
-  let box=video.parentElement, text='';
+  let box=video.parentElement, text='', scoped=false;
   // Avoid collecting recommendations from the document root as player evidence.
   for(let i=0;i<4 && box && box!==document.body;i++,box=box.parentElement){
     const r=box.getBoundingClientRect(), v=video.getBoundingClientRect();
     if(r.width>v.width*1.25 || r.height>v.height*1.35) break;
-    text=(box.innerText||'').slice(0,600);
+    const raw=box.innerText||'';
+    scoped=r.width>=v.width*0.9 && r.height>=v.height*0.9 && raw.length<=600;
+    text=raw.slice(0,600);
   }
-  return {index,mount,text,media_title:(navigator.mediaSession?.metadata?.title||'').slice(0,200),
+  const movie=location.hostname==='www.iqiyi.com' ? {
+    title:document.querySelector('meta[property="og:title"]')?.content?.slice(0,200) || '',
+    seconds:Number(document.querySelector('meta[property="video:duration"],meta[property="og:video:duration"]')?.content)
+  } : null;
+  return {index,mount,text,scoped,movie,media_title:(navigator.mediaSession?.metadata?.title||'').slice(0,200),
     source:video.currentSrc || video.srcObject ? source : null,position,
     duration:Number.isFinite(video.duration) ? video.duration : null,
+    networkState:video.networkState,frames:video.getVideoPlaybackQuality?.().totalVideoFrames ?? null,
     paused:video.paused,ended:video.ended,readyState:video.readyState,error:!!video.error};
 })()"""
 _PAGE = """JSON.stringify({
@@ -105,6 +128,10 @@ _PAGE = """JSON.stringify({
   elements_total:document.querySelectorAll('a[href],button,input,select,textarea,[role=button],[tabindex]').length,
   iframe_count:document.querySelectorAll('iframe').length
 })""" % (_PRIMARY, LIFECYCLE_JS)
+_HANDOFF = """JSON.stringify({document_id:performance.timeOrigin,url:location.href,
+  anchors:Array.from(document.links).filter(a=>a.getClientRects().length && !a.hasAttribute('download')
+    && getComputedStyle(a).visibility==='visible' && a.href.length<=2048 && /^https?:$/.test(a.protocol))
+    .slice(0,300).map(a=>[a.href,(a.innerText||a.getAttribute('aria-label')||'').trim().slice(0,240)])})"""
 _LINKS = """JSON.stringify(Array.from(document.links)
   .filter(a => a.getClientRects().length && /^https?:$/.test(a.protocol) &&
     !a.username && !a.password && a.href.length <= 2048)
@@ -113,7 +140,7 @@ _LINKS = """JSON.stringify(Array.from(document.links)
 _SAMPLE = """JSON.stringify({
   primary:%s,
   url:location.href, document_id:performance.timeOrigin,
-  visible_text:(document.body?.innerText || '').slice(0, 6000),
+  heading:document.title, visible_text:(document.body?.innerText || '').slice(0, 6000),
   sources:Array.from(document.querySelectorAll('video,audio'),m=>{
     const key=Symbol.for('trajectory.media.sample');
     if (!m[key] || m[key].src!==m.currentSrc || m[key].stream!==m.srcObject)
@@ -230,12 +257,76 @@ def wrong_content(title: str, heading: str, media_title: str = "") -> bool:
     if not target:
         return False
     # 短片名可能只是另一部片名的前缀，如《功夫》和《功夫女足》。
-    suffix = re.compile(re.escape(target) + r"(?!第\d+集|全集|电影|正片|高清|在线)(?:[\u4e00-\u9fff]|[a-z0-9])")
+    version = r"(?:原|普通话|国语|粤语|原声|英语|日语|韩语)版(?![\u4e00-\u9fffa-z0-9])"
+    episode = r"第[一二三四五六七八九十百零两〇0-9]+[季集](?![a-z0-9]|外传|续集|前传)"
+    suffix = re.compile(re.escape(target) + rf"(?!{version}|{episode}|全集|电影|正片|高清|在线)[\u4e00-\u9fffa-z0-9]")
     for value in (heading, media_title):
         name = value.casefold()
         if target in name and (suffix.search(name) or _DERIVATIVE.search(name.replace(target, ""))):
             return True
     return bool(media_title.strip() and target not in media_title.casefold())
+
+
+def _player_restriction(text):
+    return bool(subscription_wall_evidence(text) or login_gate_evidence(text)
+                or re.search(r"(?:会员|VIP)专享|付费播放|购买本片|解锁本集", text, re.I))
+
+
+def _price_sample(heading, video):
+    return dict(heading=heading, scoped=video.get("scoped") is True,
+                text=video.get("text"), media_title=video.get("media_title"))
+
+
+def _clear_player(title, sample):
+    if not isinstance(sample, dict) or sample.get("scoped") is not True:
+        return False
+    heading, text, media = (sample.get(k) for k in ("heading", "text", "media_title"))
+    if not all(isinstance(s, str) for s in (heading, text, media)):
+        return False
+    # 价目只来自整页时，仍需剧集标题或媒体元数据印证身份，不能只看视频时长。
+    return bool(title and title in heading and not wrong_content(title, heading, media)
+                and (title in media or re.search(r"第[一二三四五六七八九十百零两〇0-9]+集", heading))
+                and len(text) <= 600 and not _trial_hint(text) and not _player_restriction(text)
+                and not preroll_visible({"body_text": text}))
+
+
+def _price_proof_valid(proof, page):
+    samples = proof.get("price_samples")
+    final = proof.get("price_final")
+    if not isinstance(samples, list) or len(samples) != 2:
+        return False
+    return (all(_clear_player(proof["title"], s) and s["heading"] == page["page_title"]
+                and s["media_title"] == proof.get("media_title") for s in [*samples, final])
+            and samples[1]["text"] == proof.get("player_text")
+            and not _trial_hint(page["body_text"]) and not login_gate_evidence(page["body_text"]))
+
+
+def _movie_matches(title, video, movie):
+    if not isinstance(movie, dict) or type(movie.get("seconds")) not in (float, int):
+        return False
+    name = movie.get("title")
+    media = video.get("media_title")
+    seconds = movie["seconds"]
+    return bool(isinstance(name, str) and title and title in name and "电影" in name
+                and isinstance(media, str) and title in media and not wrong_content(title, name, media)
+                and seconds > 0 and type(video.get("duration")) in (float, int)
+                and abs(seconds - video["duration"]) <= 1
+                and not _trial_hint(video.get("text", "")) and not paywall_evidence(video.get("text", "")))
+
+
+def _movie_proof_valid(proof, first, second, url):
+    players = proof.get("movie_players")
+    if (urlsplit(url).hostname != "www.iqiyi.com" or not isinstance(players, list)
+            or len(players) != 2 or not all(isinstance(p, dict) for p in players)
+            or players[0].get("movie") != players[1].get("movie")
+            or players[0].get("media_title") != players[1].get("media_title")
+            or players[1].get("media_title") != proof.get("media_title")):
+        return False
+    for sample, player in zip((first, second), players):
+        media = sample["media"][sample["primary_index"]]
+        if not _movie_matches(proof["title"], dict(player, duration=media["duration"]), player.get("movie")):
+            return False
+    return True
 
 
 def _trial_hint(text):
@@ -292,6 +383,8 @@ def verified_playback(evidence: dict, receipt: dict, title: str = "") -> bool:
     heading = page.get("page_title", "")
     if title and (title.casefold() not in heading.casefold() or wrong_content(title, heading)):
         return False
+    if title and environment_signal(page, title, snapshot=receipt.get("snapshot") or ""):
+        return False
     if ("preview_proof" in evidence or receipt.get("access") in ("partial_free", "wrong_content")
             or receipt.get("verified") is not True or receipt.get("preroll")
             or not page.get("video_tag_count") or evidence.get("error") or "blocked" in evidence):
@@ -308,11 +401,17 @@ def verified_playback(evidence: dict, receipt: dict, title: str = "") -> bool:
                     and not _trial_hint(proof.get("player_text", ""))
                     and proof.get("expected_s") == _episode_seconds(page, proof["title"])
                     and not paywall_evidence(page["body_text"])
-                    and (proof.get("expected_s") or not (
-                        preroll_visible(page, receipt.get("snapshot", ""))
-                        or subscription_wall_evidence(page["body_text"])))
-                    and _media_proof_valid(proof, first, second))
-    return not preroll_visible(page, receipt.get("snapshot", ""))
+                    and not _player_restriction(proof.get("player_text", ""))
+                    and (proof.get("expected_s") or not preroll_visible(page, receipt.get("snapshot", "")))
+                    and (not (evidence.get("execution", {}).get("price_review") or "price_samples" in proof
+                              or (not proof.get("expected_s") and paywall_price_evidence(page["body_text"])))
+                         or _price_proof_valid(proof, page))
+                    and _media_proof_valid(proof, first, second)
+                    and (proof.get("expected_s") or not (evidence.get("execution", {}).get("offer_review")
+                                                        or "movie_players" in proof)
+                         or _movie_proof_valid(proof, first, second, page["url"])))
+    return not (subscription_wall_evidence(page.get("body_text", ""))
+                or preroll_visible(page, receipt.get("snapshot", "")))
 
 
 def _control(snapshot, ref):
@@ -327,6 +426,42 @@ def _control(snapshot, ref):
     if re.match(r"-?\s*link\b", line, re.I) and not href.startswith("- /url:"):
         return None
     return line, href if href.startswith("- /url:") else ""
+
+
+def external_links(snapshot: str, parent: str, title: str) -> list[dict]:
+    """Extract target links with unique snapshot references for controller review."""
+    if not title.strip():
+        return []
+    found = []
+    for ref in dict.fromkeys(re.findall(r"\[(?:ref=)?(e\d+)\]", snapshot)):
+        control = _control(snapshot, ref)
+        if not control:
+            continue
+        line, href = control
+        label = re.fullmatch(r'-?\s*link\s+"([^"]{1,240})"\s+\[(?:ref=)?e\d+\]:?', line)
+        if not label or not href:
+            continue
+        text = label[1]
+        if (title.casefold() not in text.casefold() or wrong_content(title, text)
+                or _PAID.search(text) or _TRIAL.search(text) or re.search(r"登录|支付|下载|广告|收费", text)):
+            continue
+        raw = href.removeprefix("- /url:").strip()
+        if not raw or len(raw) > 2048 or re.search(r"[\s\\\x00-\x1f]", raw):
+            continue
+        try:
+            url = urljoin(parent, raw)
+            parsed = urlsplit(url)
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+                    or parsed.hostname == urlsplit(parent).hostname or parsed.path in ("", "/")
+                    or parsed.port not in (None, 443 if parsed.scheme == "https" else 80)
+                    or search_entry(url)):
+                continue
+        except ValueError:
+            continue
+        found.append(dict(ref=ref, url=url, text=text))
+        if len(found) == 20:
+            break
+    return found
 
 
 def _ok(raw):
@@ -353,9 +488,11 @@ class PlayerSession:
         self.observed = None
         self.failed_probes = 0
         self.read_only_page = False
+        self.search_only = False
         self.evidence = {}
         self.preroll_key = None
         self.pending_title_key = None
+        self.loading_key = None
         self.deadline = job.get("deadline", time.monotonic() + job.get("seconds", 90)) - 8
         self.wait_remaining = float(job.get("wait_s", 180))
         self.checkpoint = None
@@ -384,6 +521,15 @@ class PlayerSession:
         if self.browser.client.get_session(self.uid)["tab_id"] != self.tab:
             raise ValueError("标签页发生变化")
         return result["result"]
+
+    def _check_environment(self, page, snapshot=""):
+        title = self.job["title"]
+        signal = environment_signal(page, title, player_text=(self.primary or {}).get("text", ""),
+                                    snapshot=snapshot)
+        if signal and not wrong_content(title, page["page_title"]):
+            self.evidence["blocked"] = page
+            self._event("encrypted_playback_unsupported", **signal)
+            raise ValueError("encrypted_playback_unsupported")
 
     def _page(self, *, read_only=False):
         page = self._eval(_PAGE)
@@ -414,8 +560,6 @@ class PlayerSession:
         loading = (url.hostname == "www.iqiyi.com"
                    and page["page_title"] in ("", "爱奇艺", "爱奇艺-在线视频网站-海量正版高清视频在线观看")
                    and (visible or _SKIP_TIMER.search(page["body_text"]) is not None))
-        if self.media_key is not None and key != self.media_key:
-            raise ValueError("等待期间页面已变化")
         if verdict in BLOCK_VERDICTS and verdict != Verdict.PAYWALL:
             self.evidence["blocked"] = page
             raise ValueError(verdict.value)
@@ -423,12 +567,56 @@ class PlayerSession:
         if barrier in ("broken", "access_restricted"):
             self.evidence["blocked"] = page
             raise ValueError(barrier)
+        if self.media_key is not None and key != self.media_key:
+            raise ValueError("等待期间页面已变化")
+        self._check_environment(page)
+        self.search_only = False
+        if verdict not in BLOCK_VERDICTS and not primary.get("mount") and unavailable_redirect(page):
+            self.evidence["blocked"] = page
+            raise ValueError("unavailable_redirect")
         if (self.reloaded and not matched and not _pending_player(page)) or (
                 read_only and (page["video_tag_count"] or primary.get("mount"))
                 and wrong_content(title, page["page_title"])):
             self.evidence["blocked"] = page
             raise ValueError("wrong_content")
+        if self.loading_key is not None:
+            if key != self.loading_key or not read_only:
+                raise ValueError("加载期间仅允许同页观察")
+            if matched:
+                self.loading_key = None
+            elif page["page_title"].strip() not in ("", "腾讯视频"):
+                self.evidence["blocked"] = page
+                raise ValueError("wrong_content")
+        # 腾讯视频首屏可能同时出现导航会员入口和播放器权益。只在原目标页等待标题，不授权操作。
+        if (read_only and verdict == Verdict.PAYWALL and not matched
+                and key[1] == self.job["url"] and _pending_player(page)
+                and page["page_title"].strip() in ("", "腾讯视频")
+                and (page["video_tag_count"] or primary.get("mount"))
+                and not (self.media_key or self.offer_key or self.pending_title_key)
+                and not login_gate_evidence(page["body_text"])
+                and not subscription_wall_evidence(page["body_text"])
+                and not block_side_evidence(page["page_title"], page["body_text"])
+                and not edge_challenge_evidence(page["page_title"], page["body_text"])):
+            if self.loading_key is None:
+                self.loading_key = key
+                self._event("await_target_title")
+            return key, page
         text = primary.get("text", "")
+        if (verdict == Verdict.PAYWALL and not subscription_wall_evidence(page["body_text"])
+                and not subscription_wall_evidence(text) and not login_gate_evidence(page["body_text"])
+                and not block_side_evidence(page["page_title"], page["body_text"])
+                and not edge_challenge_evidence(page["page_title"], page["body_text"])
+                and not page.get("degraded") and not (self.media_key or self.offer_key or self.pending_title_key)):
+            # 搜索结果卡的权益不代表当前播放器。仅允许已核验的搜索框和目标链接。
+            if (search_entry(page["url"]) and not page["video_tag_count"]
+                    and not primary.get("mount") and not visible):
+                self.read_only_page = False
+                self.search_only = True
+                return key, page
+            if (not matched and not loading and not _pending_player(page)
+                    and page["page_title"].strip() not in _GENERIC_TITLES and page["video_tag_count"]):
+                self.evidence["blocked"] = page
+                raise ValueError("target_unconfirmed")
         if not read_only and self._init_phase(page) in INIT_FAILURES:
             raise ValueError("播放器加载期间仅允许观察")
         self.preview = bool(matched and visible and _trial_offer(text, primary.get("duration"))
@@ -445,16 +633,25 @@ class PlayerSession:
             if self.offer_key is None:
                 self._event("offer_observed")
             self.offer_key = key
-        if read_only and visible and (self.preview or expected or loading or (matched and primary.get("duration"))):
+        if read_only and visible and (self.preview or expected or loading or matched):
             self.media_key = key
             self.stats["media_tracking"] = True
             if expected and self.episode_s and expected != self.episode_s:
                 raise ValueError("目标剧集时长发生变化")
             if expected:
                 self.episode_s = expected
+        if (self.media_key and matched and not self.preview and not self.episode_s
+                and paywall_price_evidence(page["body_text"]) and not paywall_evidence(page["body_text"])):
+            self.stats["price_review"] = True
+            self.read_only_page = True
+            if not read_only:
+                raise ValueError("仅允许观察播放器")
+        if self.offer_key and not self.preview and not self.episode_s:
+            self.stats["offer_review"] = True
         if self.media_key is not None:
             # 整页拼接的价目和权益不能证明播放器被锁。只允许同页观察，明确观看门禁仍优先。
-            if (paywall_evidence(page["body_text"]) and not self.preview) or not (matched or loading):
+            gated = paywall_evidence(page["body_text"]) or _player_restriction(text)
+            if (gated and not self.preview) or not (matched or loading):
                 self.evidence["blocked"] = page
                 raise ValueError("paywall" if matched or loading else "目标片名未确认")
             if not read_only and (not matched or self.previous_media or verdict == Verdict.PAYWALL):
@@ -548,40 +745,66 @@ class PlayerSession:
             self.wait_remaining = max(0, self.wait_remaining - elapsed)
 
     def _waiting(self, page, snapshot):
+        return bool(self._wait_reason(page, snapshot))
+
+    def _wait_reason(self, page, snapshot):
+        ad = preroll_visible(page, snapshot)
         if self.media_key is None:
-            return bool(self.offer_key or preroll_visible(page, snapshot))
+            if ad:
+                return "preroll"
+            return "offer_pending" if self.offer_key else ""
         video = self.primary or {}
         source = video.get("source")
         position = video.get("position")
         duration = video.get("duration")
         if not source or position is None or not duration:
-            return True
-        # 没有剧集时长时，不能仅凭一次换源排除另一段广告。
+            if ad:
+                return "preroll"
+            if video.get("error"):
+                return "media_error"
+            return "media_unknown"
         if self.preview:
             eligible = True
         elif self.episode_s:
             eligible = _matches_duration(duration, self.episode_s)
         else:
-            eligible = (self.job["title"] in page["page_title"]
-                        and not preroll_visible(page, snapshot)
-                        and not subscription_wall_evidence(page["body_text"]))
+            eligible = (self.job["title"] in page["page_title"] and not ad
+                        and not paywall_evidence(page["body_text"]))
         if not eligible:
             self.previous_media = dict(source=source, position=position, duration=duration)
             self.candidate_media = None
-            return True
+            if ad:
+                return "preroll"
+            return "duration_mismatch" if self.episode_s else "identity_pending"
         if self.previous_media and _matches_duration(self.previous_media["duration"], self.episode_s):
             self.previous_media = None
-        if (_episode_seconds(page, self.job["title"]) != self.episode_s or video.get("ended")
-                or video.get("error") or video.get("readyState", 0) < 2):
-            return True
+        if _episode_seconds(page, self.job["title"]) != self.episode_s:
+            return "identity_pending"
+        if video.get("error"):
+            return "media_error"
+        if video.get("ended"):
+            return "ended"
+        if video.get("readyState", 0) < 2:
+            return "buffering"
+        if not self.preview and not self.episode_s and (
+                self.stats.get("price_review") or paywall_price_evidence(page["body_text"])):
+            if (_trial_hint(page["body_text"]) or login_gate_evidence(page["body_text"])
+                    or not _clear_player(self.job["title"], _price_sample(page["page_title"], video))):
+                return "price_pending"
+            if video.get("paused"):
+                return "paused"
+        if self.offer_key and not self.preview and not self.episode_s:
+            if not _movie_matches(self.job["title"], video, video.get("movie")):
+                return "offer_pending"
         if not self.candidate_media or self.candidate_media["source"] != source:
             prior = self.previous_media
+            # 仅广告提示消失不能证明已切入正片，仍需换源或同源时间轴重置。
             if prior and prior["source"] == source and position + 1 >= prior["position"]:
-                return True
+                return "source_pending"
             self.candidate_media = dict(source=source, entry_position=position)
             if prior:
                 self._event("source_changed" if prior["source"] != source else "timeline_reset")
-        return bool(video.get("paused") and self.previous_media)
+        return "paused" if video.get("paused") and self.previous_media else ""
 
     def _snapshot(self):
         return _ok(self.browser.browser_snapshot(self.uid))["snapshot"][:8000]
@@ -594,6 +817,10 @@ class PlayerSession:
             return None
         if re.match(r"-?\s*(searchbox|textbox)\b", line) and re.search(r"搜索|搜片|search", line):
             return "search"
+        if (self.search_only or search_entry(self.last[1])) and (
+                not href or title not in line or not re.match(r"-?\s*link\b", line)
+                or re.search(r"vip|会员|试看|订阅|收费", line)):
+            return None
         if not re.match(r"-?\s*(button|link)\b", line) or wrong_content(title, line):
             return None
         if href:
@@ -602,7 +829,7 @@ class PlayerSession:
             except ValueError:
                 return None
             if (url.scheme not in ("http", "https") or url.username is not None
-                    or url.hostname not in self.job["hosts"]):
+                    or url.hostname not in self.job["hosts"] or url.hostname != urlsplit(self.last[1]).hostname):
                 return None
         if title in line or re.search(r'播放(?=["\s]|正片)|观看|第\d+集|\bplay\b', line):
             return "click"
@@ -633,13 +860,34 @@ class PlayerSession:
     def _observation(self, key, title, videos, preroll):
         return key, title, videos, (self.primary or {}).get("source"), preroll, len(self.submitted)
 
+    def _handoff(self, action, result):
+        if (not self.job.get("discover") or self.closed or result.get("error") or result["videos"]
+                or time.monotonic() >= self.deadline or result.get("wait_exhausted")
+                or result.get("wait_reason") or result["preroll"] or self.read_only_page or self.media_key or self.offer_key
+                or not (action == "search" or search_entry(result["url"]))):
+            return []
+        links = external_links(self.snapshot, result["url"], self.job["title"])
+        if not links or any(c["action"] == "click" for c in self._choices()):
+            return []
+        # 快照只提供候选，派发前核对同一文档中可见的实际锚点，避免把页面文本当成网址。
+        live = self._eval(_HANDOFF)
+        if (live["document_id"], live["url"]) != self.last:
+            raise ValueError("观察期间发生跳转")
+        anchors = {(url, " ".join(text.split())) for url, text in live["anchors"]}
+        return [row for row in links if (row["url"], " ".join(row["text"].split())) in anchors]
+
     def _decision(self, action, result):
         remaining = self.job["steps"] - self.steps
         decision = dict(steps_left=remaining, options=[], stop=True)
         if self.closed:
             reason = result.get("access") or ("verified" if result.get("verified") else "blocked")
             return dict(decision, reason="wait_exhausted" if result.get("wait_exhausted") else reason)
-        if not remaining or time.monotonic() + PROBE_WAIT_S >= self.deadline:
+        links = self._handoff(action, result)
+        if links:
+            self.evidence["handoff"] = links
+            result["external_refs"] = [link["ref"] for link in links]
+            reason = "external_results"
+        elif not remaining or time.monotonic() + PROBE_WAIT_S >= self.deadline:
             reason = "steps_exhausted" if not remaining else "deadline_exhausted"
         elif self.ref_failures >= 2:
             reason = "ref_retries_exhausted"
@@ -654,15 +902,17 @@ class PlayerSession:
             self.inspections = self.inspections + 1 if action == "inspect" else 0
             if action == "verify":
                 self.failed_probes += 1
-            readonly = (result["preroll"] or self.offer_key or self.pending_title_key
+            readonly = (result.get("wait_reason") or result["preroll"] or self.offer_key or self.pending_title_key
                         or self.previous_media or self.read_only_page)
-            probe = result["preroll"] or (
+            probe = result.get("wait_reason") or result["preroll"] or (
                 result["videos"] and self.job["title"].casefold() in result["title"].casefold())
             choices = []
             if remaining > 1 and not readonly and (not probe or self.failed_probes):
                 choices = self._choices(playback_only=bool(probe))
             if self.inspections > 2:
                 choices = []
+            elif choices and probe and self.failed_probes and (self.primary or {}).get("paused"):
+                return dict(decision, stop=False, reason="resume_playback", options=choices)
             elif self.failed_probes < 2 and (probe or (not choices and not result["videos"])):
                 verify = dict(action="verify")
                 if self.failed_probes:
@@ -688,8 +938,10 @@ class PlayerSession:
         if not isinstance(ref, str) or not re.fullmatch(r"e[0-9]+", ref):
             return "invalid_ref"
         snapshot = self._snapshot()
-        if self._page()[0] != key:
+        current, page = self._page()
+        if current != key:
             raise ValueError("页面已变化")
+        self._check_environment(page, snapshot)
         control = _control(snapshot, ref)
         if not control or control != _control(self.snapshot, ref):
             return "stale_ref"
@@ -730,10 +982,14 @@ class PlayerSession:
     def _wait_for_content(self, key, page, snapshot):
         polls = 0
         empty_polls = 0
-        loading_polls = 0
+        offer_polls = 0
+        price_polls = 0
+        offer_state = None
         phase_polls = 0
         previous_phase = None
+        monitor = WaitMonitor()
         while True:
+            self._check_environment(page, snapshot)
             phase = self._init_phase(page)
             if phase != previous_phase:
                 phase_polls = 0
@@ -741,7 +997,10 @@ class PlayerSession:
                 if phase and (self.primary or {}).get("mount"):
                     self._event(phase, mount=self.primary["mount"])
             loading = phase in INIT_FAILURES
-            ad = not loading and self._waiting(page, snapshot)
+            reason = "loading" if loading else self._wait_reason(page, snapshot)
+            waiting = not loading and bool(reason)
+            if not reason:
+                reason = "loading"
             if loading:
                 if phase_polls >= 5:
                     if phase in ("player_empty", "player_removed") and self._can_reload(key, page, snapshot):
@@ -750,12 +1009,31 @@ class PlayerSession:
                         continue
                     self._init_failed(page, phase)
                 phase_polls += 1
-                loading_polls += 1
-            elif (ad and self.offer_key and polls - loading_polls >= 2
-                  and not preroll_visible(page, snapshot)):
-                self.evidence["blocked"] = page
-                raise ValueError("offer_unverified")
-            elif ad:
+            elif reason == "price_pending":
+                if price_polls >= 2:
+                    self.evidence["blocked"] = page
+                    raise ValueError("offer_unverified")
+                price_polls += 1
+            elif waiting and self.offer_key and not preroll_visible(page, snapshot):
+                # 广告轮询不消耗权益核验次数，换源后重新观察，整个节点仍共用等待预算。
+                video = self.primary or {}
+                state = (video.get("source"), video.get("duration"), video.get("readyState"))
+                if offer_state != state:
+                    offer_state = state
+                    offer_polls = 0
+                    self._event("offer_review", duration=state[1], ready_state=state[2])
+                previous = self.previous_media
+                if (previous and previous["source"] == state[0] and self.preroll_key == key
+                        and video.get("position") is not None and video["position"] > previous["position"]
+                        and not video.get("paused") and not video.get("error")):
+                    previous["position"] = video["position"]
+                    offer_polls = 0
+                if offer_polls >= 2:
+                    self.evidence["blocked"] = page
+                    raise ValueError("offer_unverified")
+                offer_polls += 1
+            elif waiting:
+                offer_state = None
                 self.preroll_key = key
                 if self.media_key is None and self.primary and self.primary.get("source"):
                     self.ad_media[self.primary["source"]] = self.primary["position"]
@@ -763,18 +1041,28 @@ class PlayerSession:
                 break
             else:
                 empty_polls += 1
-            countdown = _SKIP_TIMER.search(page["body_text"]) or _COUNTDOWN.search(page["body_text"])
+            countdown = (_SKIP_TIMER.search(page["body_text"]) or _COUNTDOWN.search(page["body_text"])
+                         or _SKIP_TIMER.search(snapshot) or _COUNTDOWN.search(snapshot))
             remaining = int(countdown[1]) if countdown else None
-            interval = 5 if ad and (remaining or 0) > 10 else 2
+            video = self.primary or {}
             available = min(self.wait_remaining, self.deadline - time.monotonic() - PROBE_WAIT_S)
+            sample = monitor.observe(video, remaining, self.stats["wait_ms"], polls)
+            self.stats["last_wait"] = dict(reason=reason, countdown=remaining, **sample)
             if available < 1:
                 self.wait_exhausted = True
-                self._event("wait_exhausted", ad=ad)
+                self._event("wait_exhausted", ad=reason == "preroll", reason=reason, **sample)
                 if loading:
                     self._init_failed(page, phase)
                 break
+            if (waiting or loading) and sample["stalled"]:
+                self.evidence["blocked"] = page
+                observable = video.get("source") and video.get("position") is not None
+                error = "media_stalled" if observable else "media_unobservable"
+                self._event(error, reason=reason, **sample)
+                raise ValueError(error)
+            interval = 5 if waiting and (remaining or 0) > 10 else 2
             delay = min(interval, available)
-            self._event("preroll" if ad else "loading", countdown=remaining, delay_s=delay)
+            self._event(reason, countdown=remaining, delay_s=delay, **sample)
             started = time.monotonic()
             try:
                 time.sleep(delay)
@@ -785,7 +1073,7 @@ class PlayerSession:
                 self.wait_remaining = max(0, self.wait_remaining - elapsed)
                 polls += 1
                 self.stats["polls"] += 1
-        if polls and not ad and page["video_tag_count"]:
+        if polls and not waiting and page["video_tag_count"]:
             self._event("video_ready", polls=polls)
         return key, page, snapshot, polls
 
@@ -839,6 +1127,22 @@ class PlayerSession:
                 if not _media_proof_valid(proof, a, b):
                     self._event("unstable_media")
                     return False
+                if not self.preview and any(_player_restriction(p["text"]) for p in players):
+                    raise ValueError("offer_unverified")
+                if not self.preview and not self.episode_s and (self.stats.get("price_review") or any(
+                        paywall_price_evidence(s.get("visible_text", "")) for s in (first, second))):
+                    self.stats["price_review"] = True
+                    samples = [_price_sample(s.get("heading"), s["primary"]) for s in (first, second)]
+                    if (any(not _clear_player(self.job["title"], s) for s in samples)
+                            or any(_trial_hint(s.get("visible_text", "")) or login_gate_evidence(
+                                s.get("visible_text", "")) for s in (first, second))):
+                        raise ValueError("offer_unverified")
+                    proof["price_samples"] = samples
+                if self.offer_key and not self.preview and not self.episode_s:
+                    proof["movie_players"] = [dict(p, movie=v.get("movie"))
+                                              for p, v in zip(players, (start, end))]
+                    if not _movie_proof_valid(proof, a, b, key[1]):
+                        raise ValueError("offer_unverified")
                 if self.preview:
                     self.evidence["preview_proof"] = dict(proof, players=players, url=key[1])
                 else:
@@ -847,6 +1151,14 @@ class PlayerSession:
                 self._event("timeline_reset" if previous is not None else "source_changed")
         self.evidence.update(first=a, second=b)
         return playback_progress(a, b)
+
+    def _movie_confirmed(self):
+        proof = self.evidence.get("media_proof") or {}
+        players = proof.get("movie_players")
+        video = self.primary or {}
+        return bool(players and players[-1]["movie"] == video.get("movie")
+                    and proof["media_title"] == video.get("media_title")
+                    and _movie_matches(self.job["title"], video, video.get("movie")))
 
     def _step(self, args):
         action = args["action"]
@@ -914,10 +1226,12 @@ class PlayerSession:
         self.last, page = self._page(read_only=read_only)
         if self.last != key:
             raise ValueError("观察期间发生跳转")
+        self._check_environment(page, self.snapshot)
         phase = self._init_phase(page)
         if phase in INIT_FAILURES:
             self._init_failed(page, phase)
-        ad = self._waiting(page, self.snapshot)
+        reason = self._wait_reason(page, self.snapshot)
+        ad = reason == "preroll"
         if action == "verify" and ("preview_proof" in self.evidence or self.preview):
             self.evidence["blocked"] = page
             proof = self.evidence.get("preview_proof", {})
@@ -933,7 +1247,7 @@ class PlayerSession:
             if not proof or proof["source"] != (self.primary or {}).get("source"):
                 verified = False
                 links = []
-        if ad or not page["video_tag_count"]:
+        if reason or not page["video_tag_count"]:
             verified = False
             links = []
         if verified and self.primary is not None and self.media_key is None:
@@ -943,9 +1257,15 @@ class PlayerSession:
             self.evidence["blocked"] = page
             raise ValueError("wrong_content")
         if verified and (_trial_hint((self.primary or {}).get("text", ""))
-                         or (self.offer_key and not self.episode_s)):
+                         or (self.offer_key and not self.episode_s and not self._movie_confirmed())):
             self.evidence["blocked"] = page
             raise ValueError("offer_unverified")
+        if verified and self.stats.get("price_review"):
+            proof = self.evidence["media_proof"]
+            proof["price_final"] = _price_sample(page["page_title"], self.primary or {})
+            if not _price_proof_valid(proof, page):
+                raise ValueError("offer_unverified")
+            self._event("price_review_passed")
         if verified:
             self.closed = True
             self.evidence["final"] = page
@@ -953,9 +1273,11 @@ class PlayerSession:
             self._event("verified" if verified else "unverified", ad=ad)
         if self.wait_exhausted:
             extra["wait_exhausted"] = True
-            if ad:
+            if reason:
                 self.evidence["error"] = "wait_exhausted"
                 self.closed = True
+        if reason:
+            extra["wait_reason"] = reason
         return {**extra, "preroll": ad, "url": page["url"], "title": page["page_title"],
                 "snapshot": self.snapshot,
                 "videos": page["video_tag_count"], "verified": verified, "links": links}
@@ -976,7 +1298,7 @@ class PlayerSession:
                 blocked = self.evidence.get("blocked")
                 if blocked and args.get("action") in ("inspect", "verify"):
                     barrier = page_barrier(blocked, self.job["title"])
-                    if barrier:
+                    if barrier and barrier != "encrypted_playback_unsupported":
                         result.update(access=barrier, url=blocked["url"], verified=False)
                 reason = self.evidence["error"]
                 if reason not in ("deadline_exhausted", "verification_budget", "no_progress", "重复控件"):
@@ -984,6 +1306,14 @@ class PlayerSession:
                 result["decision"] = dict(steps_left=self.job["steps"] - self.steps,
                                           options=[], stop=True, reason=reason)
             decision = result["decision"]
+            error = self.evidence.get("error")
+            if error in ("media_stalled", "media_unobservable") and self.stats.get("last_wait"):
+                result["wait_reason"] = self.stats["last_wait"]["reason"]
+                result["preroll"] = result["wait_reason"] == "preroll"
+            if error in RECOVERABLE_FAILURES and decision["stop"]:
+                decision["reason"] = error
+                if not result.get("access") and self.job.get("alternatives"):
+                    decision["alternatives"] = self.job["alternatives"]
             self.stats.setdefault("decisions", []).append(dict(
                 step=self.steps, action=args.get("action"), reason=decision["reason"], stop=decision["stop"]))
             return json.dumps(result, ensure_ascii=False)

@@ -478,13 +478,15 @@ def extract_candidates(
     limit: int = 20,
     stats: dict[str, int] | None = None,
     titles: Mapping[str, str] | None = None,
+    defer_host_dedup: bool = False,
 ) -> list[Candidate]:
     """从搜索结果页提取候选站点。
 
     **保留页面上的原始顺序**——搜索结果本就按相关性排过，
     重新排序等于用我们自己的启发式覆盖引擎的判断，那是没有依据的。
 
-    去重按 host：同一站点的多个入口（首页 + 剧集页）只取第一个，
+    Hermes 直搜可用 defer_host_dedup 延后去重，先检查授权范围并比较同站入口。
+    默认去重按 host：同一站点的多个入口（首页 + 剧集页）只取第一个，
     否则遍历阶段会在同一个站上反复卡住。
 
     ``stats`` 是**可选出参**，传进来就被就地填充
@@ -538,7 +540,7 @@ def extract_candidates(
         # CLI 默认 1：进站拿到真实 host 后，同 host 的后续候选直接跳过）。
         # 明文/裸链维持 host 去重。
         opaque = _is_undecodable_redirect(raw, engine)
-        if not opaque and host in seen_hosts:
+        if not defer_host_dedup and not opaque and host in seen_hosts:
             bump("duplicate_host")
             continue
         if not opaque:

@@ -16,7 +16,8 @@ from trajectory_pipeline.tests.contract.test_hermes_cutover import runtime
 @pytest_asyncio.fixture
 async def collected(runtime, monkeypatch):
     cfg = config.load("collect_delivery")
-    cfg.stages[0].params["n"] = 2
+    # 模拟播放器只能证明当前片源。原种子包含全集请求，单集证据不能作为双路成功样本。
+    cfg.stages[0].params.update(n=2, seed=11)
     cfg.stages[2].params["workers"] = 2
     plan = planner.plan(cfg)
     execute = HermesRuntime._execute

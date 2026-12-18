@@ -23,6 +23,7 @@ class Budget(Strict):
     agent_max_steps: PositiveInt
     per_site_timeout_s: float = Field(gt=0, allow_inf_nan=False)
     hermes_wait_s: float = Field(default=180, ge=0, allow_inf_nan=False)
+    season_search_limit: int = Field(default=5, ge=0, strict=True)
 
 
 class Model(Strict):

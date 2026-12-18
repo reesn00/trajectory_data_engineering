@@ -3,13 +3,14 @@ import json
 import re
 from typing import Any
 from urllib.parse import urlsplit
+from urllib.parse import urlsplit
 
 from trajectory_pipeline.executor.agent_loop import ActionInstruction, _guarded_branch, _play_delivery
 from trajectory_pipeline.executor.branches import RunLedger
 from trajectory_pipeline.executor.browser.page_driver import PageDriver
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, FailClosed, Verdict, intercept
-from trajectory_pipeline.executor.hermes_access import BARRIERS, page_barrier
-from trajectory_pipeline.executor.hermes_player import verified_playback, verified_preview
+from trajectory_pipeline.executor.hermes_access import BARRIERS, page_barrier, search_entry
+from trajectory_pipeline.executor.hermes_player import external_links, verified_playback, verified_preview
 from trajectory_pipeline.executor.hermes_runtime import HermesRuntime, _allowed
 from trajectory_pipeline.executor.steps.aggregator import (
     ROLE_AGGREGATOR,
@@ -106,7 +107,7 @@ async def visit_hermes(
     return result
 
 
-def _player_receipt(trace, obs, limit, *, terminal=False):
+def _paired_receipt(trace, limit):
     system, user, *turns, final = trace["messages"]
     if (system["role"] != "system" or not system["content"] or user["role"] != "user"
             or final["role"] != "assistant" or final.get("tool_calls")
@@ -124,6 +125,40 @@ def _player_receipt(trace, obs, limit, *, terminal=False):
         raise ValueError("存在未完成的动作")
     last = json.loads(turns[-1]["content"])
     action = json.loads(turns[-2]["tool_calls"][0]["function"]["arguments"])["action"]
+    return last, action
+
+
+def reviewed_links(trace: dict, title: str, hosts: set[str], limit: int) -> tuple[str, list[dict]]:
+    """Reconstruct an external handoff from paired tool observations, never from model URLs."""
+    _require_completion(trace)
+    evidence = trace["evidence"]
+    receipt, action = _paired_receipt(trace, limit)
+    for i, turn in enumerate(trace["messages"][2:-1:2]):
+        args = json.loads(turn["tool_calls"][0]["function"]["arguments"])
+        if ((i == 0 and args["action"] != "inspect") or set(args) - {"action", "ref"}
+                or args["action"] not in ("inspect", "click", "search", "verify")):
+            raise ValueError("Invalid discovery action")
+    parent = receipt["url"]
+    decision = receipt["decision"]
+    if (trace["meta"].get("status") != "completed" or trace["title"] != title
+            or evidence.get("error") != "external_results" or "blocked" in evidence or "final" in evidence
+            or not (action == "search" or search_entry(parent))
+            or not _allowed(parent, hosts) or urlsplit(parent).hostname != urlsplit(evidence["initial"]["url"]).hostname
+            or receipt["verified"] is not False or receipt["videos"] != 0 or receipt["preroll"] is not False
+            or "access" in receipt or "error" in receipt or decision["stop"] is not True
+            or decision["options"] != [] or decision["reason"] != "external_results"
+            or _answer(trace["messages"][-1]["content"])["reached"] is not False):
+        raise ValueError("Invalid external handoff")
+    observed = external_links(receipt["snapshot"], parent, title)
+    links = [row for row in observed if row["ref"] in receipt["external_refs"]]
+    if (not links or [row["ref"] for row in links] != receipt["external_refs"]
+            or links != evidence["handoff"]):
+        raise ValueError("External link evidence mismatch")
+    return parent, links
+
+
+def _player_receipt(trace, obs, limit, *, terminal=False):
+    last, action = _paired_receipt(trace, limit)
     if action not in (("inspect", "verify") if terminal else ("verify",)) or last["url"] != obs.url:
         raise ValueError("末步无播放验收回执")
     return last
@@ -189,7 +224,8 @@ async def visit_player(
     pilot: HermesRuntime, perceptor: Perceptor, ledger: RunLedger, result: VisitResult, *,
     task_id: str, title: str, goal: str, minimum: int, steps: int, seconds: float, wait_s: float,
     host_counts: dict[str, int] | None, max_per_host: int,
-    events: list[dict[str, Any]], calls: list[dict[str, Any]],
+    events: list[dict[str, Any]], calls: list[dict[str, Any]], alternatives: list[dict] | None = None,
+    task_prompt: str | None = None, target_season: int | None = None,
 ) -> VisitResult:
     url = result.candidate.url
     result.note("Hermes 目标站")
@@ -203,12 +239,20 @@ async def visit_player(
     try:
         if steps <= 0 or not _allowed(url, pilot.allowed_hosts):
             raise ValueError("目标站预算或入口无效")
+        if target_season:
+            goal = (f"{goal} 本次只核验《{title}》第{target_season}季的正片入口。"
+                    "只报告当前实际播放的季和链接，其他季由控制器汇总。")
+            minimum = 1
         trace = await pilot.run({
             "node": "player", "task_id": task_id, "title": title, "goal": goal,
             "url": url, "steps": steps, "seconds": seconds, "excluded": excluded,
             "minimum": minimum, "wait_s": wait_s,
+            "discover": result.candidate.origin != "hermes_search",
+            **({"alternatives": alternatives} if alternatives else {}),
         })
         result.hermes_trace = trace
+        if target_season:
+            trace["meta"]["season_target"] = target_season
         for usage in trace.pop("llm_calls", []):
             calls.append(dict(usage, caller="hermes_player", candidate=url,
                               trajectory_id=trace.get("trajectory_id")))
@@ -256,5 +300,6 @@ async def visit_player(
                       exit_question=Q.PLAYER_OK, downgraded_from=previous)
         result.note(reason)
         return result
-    judge_player(perceptor, ledger, result, obs, pre_obs=result.site_obs, report=report)
+    judge_player(perceptor, ledger, result, obs, pre_obs=result.site_obs, report=report,
+                 verified_request=(title, goal if task_prompt is None else task_prompt))
     return result

@@ -47,6 +47,7 @@ from trajectory_pipeline.executor.browser.page_driver import (
     PageDriver,
 )
 from trajectory_pipeline.executor.branches import RunLedger
+from trajectory_pipeline.executor.playback_assessment import assess_playback, requested_scope
 from trajectory_pipeline.executor.steps import reachability, site_search as site_search_mod
 from trajectory_pipeline.executor.steps.search import Candidate
 # 2026-10-26（R1）：反爬/验证码页的机械识别。它必须跑在**任何语义判断
@@ -463,6 +464,7 @@ def judge_player(
     player_obs: Observation,
     *,
     pre_obs: Observation | None,
+    verified_request: tuple[str, str] | None = None,
     report: Mapping[str, Any] | None = None,
 ) -> None:
     """⑦ 判断点 ④：播放页是否可用——**并记账**。两条执行链共用。
@@ -498,6 +500,25 @@ def judge_player(
         return
     player = perceptor.decide(Q.PLAYER_OK, player_obs)
     play_url = player_obs.url or result.landed_url
+    if verified_request is not None:
+        title, goal = verified_request
+        trace = result.hermes_trace
+        assessment = assess_playback(
+            trace["evidence"], scope=requested_scope(goal), title=title, answer=player.answer,
+            quotes=player.payload.get("page_quotes"),
+        )
+        trace["meta"]["playback_assessment"] = assessment
+        reason = assessment["review_reason"]
+        if reason in ("series_coverage_unverified", "judge_conflict"):
+            # 当前播放已独立验真。保留原裁判与引文，避免把任务覆盖缺口写成站点负例。
+            detail = ("单次播放无法确认全集覆盖" if reason == "series_coverage_unverified"
+                      else "裁判结论与播放证据冲突")
+            ledger.record(play_url, "unresolved", f"播放已验证，{detail}。{player.evidence}",
+                          decision=player, reached=True, site_url=result.candidate.url,
+                          play_page_url=play_url, report=report,
+                          exit_stage="hermes.assessment", exit_signal=reason)
+            result.note(detail)
+            return
     if player.answer is True:
         ledger.record(play_url, None, player.evidence, decision=player,
                       reached=True, site_url=result.candidate.url,

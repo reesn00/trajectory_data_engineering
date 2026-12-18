@@ -14,6 +14,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m trajectory_pipeline.orchestration.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list-stages")
+    history = commands.add_parser("agent-baseline", help="离线评估历史 Hermes 目标站执行与训练候选")
+    history.add_argument("--root", required=True)
+    history.add_argument("--out", required=True)
     check = commands.add_parser("check-batch", help="只读验收已有 Hermes 批次，不调用模型")
     check.add_argument("--root", required=True, help="包含 orchestration/collection.json 的批次目录")
     for name in ("validate", "run", "resume", "retry", "rollback"):
@@ -27,6 +30,22 @@ def main(argv=None) -> int:
         if name in ("run", "retry", "rollback"):
             command.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "agent-baseline":
+        from pathlib import Path
+
+        from trajectory_pipeline.evaluation.trajectory_eval.agent_baseline import baseline, write_baseline
+
+        try:
+            result = baseline(Path(args.root))
+            if not result["runs"]:
+                print("没有可评估的 Hermes 目标站归档", file=sys.stderr)
+                return 2
+            write_baseline(result, Path(args.out))
+        except (OSError, ValueError) as exc:
+            print(f"离线评估失败，{exc}", file=sys.stderr)
+            return 2
+        print(json.dumps({key: result[key] for key in ("history", "audited", "excluded")}, ensure_ascii=False))
+        return 0
     if args.command == "check-batch":
         from pathlib import Path
 

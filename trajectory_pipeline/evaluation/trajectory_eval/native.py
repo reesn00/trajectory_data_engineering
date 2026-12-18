@@ -14,7 +14,8 @@ from trajectory_pipeline.evaluation.scorers.d10_scorer import D10Case
 from trajectory_pipeline.evaluation.trajectory_eval import bridge, gold as goldmod, parse, report, states
 from trajectory_pipeline.evaluation.trajectory_eval.record import TrajectoryRecord
 from trajectory_pipeline.executor.hermes_player import preroll_visible, verified_playback
-from trajectory_pipeline.native_traces import project_run, rejection
+from trajectory_pipeline.native_traces import project_run, rejection, verified_assessment
+from trajectory_pipeline.outcomerules.seasons import season_summary
 from trajectory_pipeline.outcomerules import minimum_output_urls, reported_urls, task_conclusion
 from trajectory_pipeline.sample_gate import has_native
 
@@ -160,6 +161,10 @@ def _execution_totals(nodes, reasons):
                     isinstance(e, dict) and e.get("state") == "wait_exhausted"
                     for e in stats["events"]):
                 reason = "wait_exhausted"
+            elif reason == "visit_rejected":
+                assessment = verified_assessment(node)
+                if assessment and assessment["review_reason"]:
+                    reason = assessment["review_reason"]
             failures[str(reason)] += 1
         values.append({
             "elapsed_ms": meta.get("elapsed_ms"), "requests": usage.get("requests"),
@@ -194,19 +199,29 @@ def _run_metrics(source, run, nodes, rows, gold, split, reasons):
     checks["B-1"]["native_actions"] = actions
     accepted = [node["meta"]["execution"] for node, reason in zip(nodes, reasons, strict=True)
                 if not reason]
-    passed = sum(ctx["role"] == "target" for ctx in accepted)
+    accepted_targets = sum(ctx["role"] == "target" for ctx in accepted)
+    assessments = [verified_assessment(node) for node in nodes if node["meta"]["execution"]["role"] == "target"]
+    passed = sum(a is not None for a in assessments)
     conclusion = task_conclusion(run)
     contract = (run.get("provenance") or {}).get("output_contract")
     minimum = minimum_output_urls(contract)
-    business_success = conclusion.is_success and (
+    business_success = bool(accepted_targets and conclusion.is_success) and (
         minimum is None or len(reported_urls(conclusion.outcome.get("report") or {})) >= minimum
     )
+    delivery = None
+    if (run.get("run_config") or {}).get("season_targets"):
+        verified = {node["meta"]["execution"]["index"] for node in nodes
+                    if node["meta"]["execution"]["role"] == "target" and verified_assessment(node)}
+        delivery = season_summary(run, verified)
+        business_success = bool(conclusion.is_success and delivery.get("complete")
+                                and delivery == (run.get("ledger") or {}).get("season_delivery"))
     preview = any(node["meta"]["execution"]["fixture"] for node in nodes)
     blocked = any(v["status"] == STATUS_FAIL for v in checks.values())
     incomplete = (not passed or not business_success or preview
                   or any(v["status"] == STATUS_UNTESTABLE for v in checks.values()))
     return {"source": source, "task_id": run["task_id"], "run_id": run.get("run_id", ""),
             "nodes": len(rows), "preview": preview, "verified_targets": passed,
+            "accepted_targets": accepted_targets, "season_delivery": delivery,
             "training": sum(not ctx["fixture"] for ctx in accepted),
             "rejected": len(nodes) - len(accepted), "business_success": business_success,
             "task_branch": conclusion.branch, "execution": _execution_totals(nodes, reasons),

@@ -16,7 +16,7 @@ from trajectory_pipeline.executor.hermes_access import access_diagnosis
 from trajectory_pipeline.executor.integrity import check_root
 from trajectory_pipeline.executor.negative_rules import pool_member_keys
 from trajectory_pipeline.executor.plan import load_plan
-from trajectory_pipeline.native_traces import rejection
+from trajectory_pipeline.native_traces import rejection, verified_assessment
 from trajectory_pipeline.storage.manifest import ArtifactManifest
 
 
@@ -127,6 +127,7 @@ def summarize(collection: dict, report: EvalReport, records: Sequence[dict]) -> 
     summary = report.model_metrics["native"]
     targets = []
     transitions = Counter()
+    visits = {}
     for record in records:
         ctx = record["meta"]["execution"]
         if ctx["role"] != "target":
@@ -135,25 +136,44 @@ def summarize(collection: dict, report: EvalReport, records: Sequence[dict]) -> 
         stats = evidence.get("execution")
         stats = stats if isinstance(stats, dict) else {}
         events = [e.get("state") for e in (stats.get("events") or []) if isinstance(e, dict)]
-        transitions.update(set(events) & {"source_changed", "timeline_reset", "wait_exhausted"})
+        transitions.update(set(events) & {
+            "source_changed", "timeline_reset", "wait_exhausted", "media_stalled", "media_unobservable",
+            "encrypted_playback_unsupported", "price_review_passed",
+        })
         outcomes = ctx.get("outcomes") or []
         branch = outcomes[0].get("branch") if len(outcomes) == 1 else None
         rejected = rejection(record)
-        diagnosis = access_diagnosis(evidence, branch) if rejected else "verified"
+        assessment = verified_assessment(record)
+        diagnosis = (assessment["review_reason"] or "verified") if assessment else access_diagnosis(evidence, branch)
         targets.append({
             "source": ctx["source"], "trajectory_id": record.get("trajectory_id"),
             "task_id": ctx["task_id"], "run_id": ctx["run_id"],
-            "media_tracking": bool(stats.get("media_tracking")),
+            "assessment": assessment, "media_tracking": bool(stats.get("media_tracking")),
             "media_proof": bool(evidence.get("media_proof")), "playback": _playback(evidence),
             "wait_ms": stats.get("wait_ms"), "polls": stats.get("polls"),
+            "last_wait": stats.get("last_wait"),
             "media_lifecycle": [doc["summary"] for doc in stats.get("media_documents", [])
                                 if isinstance(doc, dict) and "summary" in doc],
             "rejection": rejected, "access_diagnosis": diagnosis,
         })
+        route = record["meta"].get("recovery")
+        if isinstance(route, dict):
+            targets[-1]["recovery"] = {key: route[key] for key in (
+                "strategy", "reason", "candidate_id", "next_url") if key in route}
+        visits[(ctx["source"], ctx["run_id"], ctx["task_id"], ctx["index"])] = (ctx["url"], targets[-1])
+    for (source, run_id, task_id, index), (_, target) in visits.items():
+        recovery = target.get("recovery")
+        if not recovery or recovery.get("strategy") not in ("agent", "controller"):
+            continue
+        following = visits.get((source, run_id, task_id, index + 1))
+        switched = bool(following and following[0] == recovery.get("next_url"))
+        recovery["switched"] = switched
+        recovery["verified_after_switch"] = switched and following[1]["assessment"] is not None
     runs = [
         {key: run[key] for key in ("source", "task_id", "run_id", "verified_targets",
-                                   "business_success", "task_branch", "training", "rejected")}
+                                   "business_success", "task_branch", "training", "rejected", "accepted_targets")}
         | {"failures": run["execution"]["failures"]}
+        | ({"season_delivery": run["season_delivery"]} if run.get("season_delivery") else {})
         for run in summary["runs"]
     ]
     problems = list(collection["problems"])

@@ -9,7 +9,11 @@ from urllib.parse import urlsplit
 from trajectory_pipeline.executor.archive import scan_credentials
 from trajectory_pipeline.executor.hermes_pilot import _allowed, _player_report, _selection
 from trajectory_pipeline.executor.hermes_player import verified_playback
+from trajectory_pipeline.executor.hermes_routes import same_search_page
+from trajectory_pipeline.executor.steps import search as search_step
+from trajectory_pipeline.executor.playback_assessment import assess_playback, coverage, requested_scope
 from trajectory_pipeline.outcomerules import minimum_output_urls
+from trajectory_pipeline.outcomerules.seasons import search_reference, season_number
 from trajectory_pipeline.perception.base import LinkItem, Observation
 from trajectory_pipeline.sample_gate import search_not_decided_reason
 
@@ -59,10 +63,23 @@ def project_run(run: dict, source: str = "") -> list[dict[str, Any]]:
                                              "referrals")},
             }
             if role == "target":
+                if meta.get("season_target") in (cfg.get("season_targets") or []):
+                    context["minimum"] = 1
+                reference = search_reference(run, node)
+                if reference is not None:
+                    context["season_search"] = reference
+                    context["engine"] = cfg.get("engine")
                 context["player_url"] = (node.get("player_obs") or {}).get("url")
                 context["outcomes"] = [o for o in run.get("outcomes", [])
                                        if o.get("site_url") == node.get("url")]
                 context["evidence"] = _visit_evidence(node, trace)
+                scope = requested_scope(run.get("user_prompt") or "")
+                page = context["evidence"].get("final")
+                # 保持已交付旧记录的字节一致。旧档仅在需要拦截覆盖缺口时补充范围。
+                if "playback_assessment" in meta or (
+                        isinstance(page, dict) and scope != "playback"
+                        and coverage(page, context["title"], scope) == "partial"):
+                    context["requested_scope"] = scope
             records.append({
                 **{k: v for k, v in trace.items() if k not in ("evidence", "meta")},
                 "meta": {**meta, "execution": context},
@@ -84,9 +101,19 @@ def _check_selection(record, ctx, hosts):
     return None
 
 
-def _check_player(record, ctx, hosts):
+def _check_player(record, ctx, hosts, playback_only):
     evidence = ctx["evidence"]
-    if ctx["success"] is not True:
+    if "season_search" in ctx:
+        ref = ctx["season_search"]
+        if not ref:
+            return "invalid_season_search"
+        query = search_step.build_query(f"{ctx['title']} 第{ref['season']}季")
+        if (query != ref["query"] or ref["parent"] != search_step.search_url(query, ctx["engine"])
+                or not same_search_page(ref["parent"], ref["landed"])
+                or season_number(ctx["title"], ref["text"]) != ref["season"]
+                or search_step._unwrap_redirect(ref["href"]) != ctx["url"]):
+            return "invalid_season_search"
+    if not playback_only and ctx["success"] is not True:
         return "visit_rejected"
     if (evidence.get("error") or "blocked" in evidence
             or evidence["initial"]["url"] != ctx["landed_url"]
@@ -120,14 +147,41 @@ def _check_player(record, ctx, hosts):
     obs = Observation(**evidence["final"], links=links)
     report = _player_report(record, obs, ctx["limit"], ctx["minimum"])
     outcome, = ctx["outcomes"]
-    if (outcome["branch"] is not None or outcome["question"] != "player.ok"
+    if ((not playback_only and outcome["branch"] is not None) or outcome["question"] != "player.ok"
             or outcome["reached_play_page"] is not True or obs.url != ctx["player_url"]
             or outcome["play_page_url"] != obs.url or outcome["report"] != report):
         return "outcome_mismatch"
+    if not playback_only:
+        if coverage(evidence["final"], ctx["title"], ctx.get("requested_scope", "legacy")) == "partial":
+            return "series_coverage_unverified"
+        if ("playback_assessment" in record["meta"]
+                and record["meta"]["playback_assessment"].get("judge_answer") is not True):
+            return "outcome_mismatch"
     return None
 
 
+def verified_assessment(record: dict) -> dict[str, Any] | None:
+    """Revalidate the tool path independently of the business decision."""
+    ctx = record["meta"]["execution"]
+    if ctx["role"] != "target" or _validate(record, playback_only=True):
+        return None
+    outcome, = ctx["outcomes"]
+    stored = record["meta"].get("playback_assessment")
+    if isinstance(stored, dict):
+        answer = stored.get("judge_answer")
+    else:
+        # 旧档仅保留业务分支，无法从未决分支反推出裁判肯定或否定。
+        branch = outcome["branch"]
+        answer = None if branch in ("unresolved", "player_unverified") else branch is None
+    return assess_playback(ctx["evidence"], scope=ctx.get("requested_scope", "legacy"), title=ctx["title"],
+                           answer=answer, quotes=outcome.get("page_quotes"))
+
+
 def rejection(record: dict) -> str | None:
+    return _validate(record, playback_only=False)
+
+
+def _validate(record, *, playback_only):
     from trajectory_pipeline.evaluation.trajectory_eval.record import parse_record, validate_record
 
     try:
@@ -159,7 +213,7 @@ def rejection(record: dict) -> str | None:
             return "host_scope"
         if role == "intermediate":
             return _check_selection(record, ctx, hosts)
-        return _check_player(record, ctx, hosts)
+        return _check_player(record, ctx, hosts, playback_only)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
         return "invalid_evidence"
 
