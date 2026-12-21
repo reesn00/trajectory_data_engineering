@@ -261,6 +261,13 @@ class TestConfig:
         with pytest.raises(LLMUnavailable, match="TRAJECTORY_LLM_BASE_URL"):
             LLMConfig.from_env(env={"TRAJECTORY_LLM_MODEL": "m"})
 
+    def test_模型名分号分隔取第一个(self):
+        cfg = LLMConfig.from_env(env={
+            "TRAJECTORY_LLM_BASE_URL": "http://x",
+            "TRAJECTORY_LLM_MODEL": " MiniMax-M3.1-Flash ; Qwen3.8-Flash- ",
+        })
+        assert cfg.model == "MiniMax-M3.1-Flash"
+
     def test_补全尾斜杠与缺v1(self):
         assert (
             LLMConfig(base_url="http://x/v1", model="m").endpoint

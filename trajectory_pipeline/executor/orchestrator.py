@@ -1425,6 +1425,8 @@ class Orchestrator:
         # 该串同时送入 agent_loop 与 P1 存档，轨迹组装逐字回放。
         # scripted 路径与纯 Hermes 路径不调用 agent_loop，不生成（留空串，
         # 组装端回落旧常量）——避免回放一份执行侧从未收到的提示词。
+        # Hermes 节点由 HermesRuntime 在启动 Worker 前注入同一环境块，
+        # 实际 system 记录在各自 hermes_trace.messages[0]。
         self._env_block = ""
         has_legacy_agent = (
             self._hermes_target is None

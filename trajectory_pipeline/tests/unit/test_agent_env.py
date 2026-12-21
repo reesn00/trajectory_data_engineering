@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -141,3 +143,44 @@ async def test_agent_loop原样使用传入的system_prompt():
     )
     assert llm.calls
     assert llm.calls[0][0] == {"role": "system", "content": prompt}
+
+
+def test_hermes_worker将env块带入system并原样落盘(monkeypatch, tmp_path):
+    from trajectory_pipeline.executor import _hermes_worker as worker
+    from trajectory_pipeline.tests.unit.test_hermes_preview import QQ_URL
+
+    captured = {}
+    hooks = {}
+    browser = SimpleNamespace(cleanup_task=lambda uid: None)
+
+    class Agent:
+        def __init__(self, **kwargs):
+            def register_tool(**kw):
+                self.tools = [{"function": kw["schema"]}]
+
+            worker._register(SimpleNamespace(register_tool=register_tool,
+                                             register_hook=hooks.__setitem__))
+
+        def run_conversation(self, task_id, **kwargs):
+            captured.update(kwargs)
+            actual = f"Hermes 默认提示词\n\n{kwargs['system_message']}"
+            hooks["pre_api_request"](system_prompt=actual, api_request_id="0",
+                                     tool_count=len(self.tools))
+            hooks["post_api_request"](assistant_message=SimpleNamespace(content="text"),
+                                      model="test", api_request_id="0", api_duration=0)
+            return {"messages": [{"role": "assistant", "content": "{}"}]}
+
+    monkeypatch.setitem(sys.modules, "run_agent", SimpleNamespace(AIAgent=Agent))
+    monkeypatch.setitem(sys.modules, "test.camofox_tools", browser)
+    monkeypatch.setenv("TRAJECTORY_LLM_BASE_URL", "https://example.test")
+    monkeypatch.setenv("TRAJECTORY_LLM_API_KEY", "test")
+    env_block = render_env_block(collect_runtime_env(now=FIXED_TIME))
+    trace = worker._run(dict(
+        node="player", task_id="test", title="星河", goal="播放", minimum=1,
+        url=QQ_URL, steps=2, model="test", env_block=env_block,
+        checkpoint=str(tmp_path / "node.json"),
+    ))
+    assert env_block in captured["system_message"]
+    assert trace["messages"][0] == {
+        "role": "system", "content": f"Hermes 默认提示词\n\n{captured['system_message']}",
+    }

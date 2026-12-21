@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from trajectory_pipeline.executor.agent_env import collect_runtime_env, render_env_block
 from trajectory_pipeline.executor.hermes_checkpoint import write_snapshot
 
 HERMES_REVISION = "b692dd169daf51821ea42d57d12e4f5aa5402f41"
@@ -104,7 +105,9 @@ class HermesRuntime:
                     raise ValueError("Invalid Hermes recovery directory")
                 uid = uuid4().hex
                 path = folder.resolve() / (uid + ".json")
-                request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path))
+                # Hermes 在 Worker 内自建 system prompt，执行前在父进程采集一次环境块下发。
+                request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path),
+                               env_block=render_env_block(collect_runtime_env()))
                 return await self._run_node(request, path, seconds)
 
     async def _run_node(self, job, path, seconds):

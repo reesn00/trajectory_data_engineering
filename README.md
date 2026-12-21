@@ -25,7 +25,9 @@ uv sync --locked
 | [collect_build](trajectory_pipeline/orchestration/configs/collect_build.yaml) | 采集、证据复核、原生数据导出和 P1 报告 |
 | [collect_delivery](trajectory_pipeline/orchestration/configs/collect_delivery.yaml) | 在上述流程后校验导出文件、评估节点证据并生成抽检清单 |
 | [collect_eval_scout](trajectory_pipeline/orchestration/configs/collect_eval_scout.yaml) | 与 `collect_delivery` 使用同一套阶段，内置批次 ID 不同 |
-| [scripted_delivery](trajectory_pipeline/orchestration/configs/scripted_delivery.yaml) | 脚本采集，生成 P2/P3/T，执行 Rubric 评分与 Scout 抽检 |
+| [scripted_delivery](trajectory_pipeline/orchestration/configs/scripted_delivery.yaml) | 显式脚本模式：脚本采集，生成 P2/P3/T，执行 Rubric 评分与 Scout 抽检 |
+
+跑任务固定使用 agent 模式（Hermes），模板取 `collect_delivery` 或 `collect_eval_scout`；`scripted_delivery` 只在需要显式对比或回退脚本链路时使用，两种模式不能混在同一份配置里。
 
 ## 运行真实采集
 
@@ -78,4 +80,4 @@ Copy-Item trajectory_pipeline/orchestration/configs/collect_delivery.yaml output
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-模块边界、批次状态和数据来源见[架构总览](trajectory_pipeline/docs/架构总览.md)。评估口径见[在线视频场景 Rubric](trajectory_pipeline/evaluation/scorers/在线视频场景rubric.md)。
+模块边界、批次状态和数据来源见[架构总览](trajectory_pipeline/docs/架构总览.md)。抽样、执行、复核、上传 Label Studio 与恢复步骤见[运行手册](trajectory_pipeline/docs/运行手册.md)。评估口径见[在线视频场景 Rubric](trajectory_pipeline/evaluation/scorers/在线视频场景rubric.md)。

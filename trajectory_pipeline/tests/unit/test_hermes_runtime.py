@@ -56,7 +56,10 @@ def test_usage_preserves_unknown_cost():
 
 @pytest.mark.asyncio
 async def test_completed_trace_binds_dispatched_url(worker, monkeypatch):
+    dispatched = {}
+
     async def finish(job):
+        dispatched.update(job)
         return dict(trajectory_id=job["trajectory_id"], task_id=job["task_id"], title=job["title"],
                     tool_surface="hermes-player-1", meta={}, llm_calls=[], messages=[])
 
@@ -64,6 +67,7 @@ async def test_completed_trace_binds_dispatched_url(worker, monkeypatch):
     trace = await worker.run(dict(JOB, node="player"))
     assert trace["meta"]["status"] == "completed"
     assert trace["meta"]["entry_url"] == JOB["url"]
+    assert dispatched["env_block"].startswith("运行环境：\n")
 
 
 @pytest.mark.asyncio

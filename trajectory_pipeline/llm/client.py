@@ -545,7 +545,7 @@ class LLMConfig:
         """
         e = os.environ if env is None else env
         base_url = (e.get(ENV_BASE_URL) or "").strip()
-        model = (e.get(ENV_MODEL) or "").strip()
+        model = (e.get(ENV_MODEL) or "").split(";", 1)[0].strip()
         missing = [
             n for n, v in ((ENV_BASE_URL, base_url), (ENV_MODEL, model)) if not v
         ]
