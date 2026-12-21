@@ -69,6 +69,9 @@ from trajectory_pipeline.sample_gate import has_native, search_not_decided_reaso
 #: ① 系统提示词。**随样本一起冻结**（进 P2 文件），不是渲染时读全局常量——
 #: 常量改一次，历史样本的系统提示词就全变了，而样本之间原本是可比的。
 #:
+#: 现口径：优先回放 P1 顶层 ``system_prompt``（agent 执行前生成的全文，
+#: 含运行环境块）；缺失（scripted / 历史存档）才回落本常量，保证与执行逐字一致。
+#:
 #: 内容口径：只描述**这一条任务里模型的角色与硬约束**，不掺任何执行端实现
 #: （不提 obscura、不提 MCP、不提 ref 句柄）。模型学到的是「遇到这样的用户
 #: 与页面该怎么办」，不是「怎么驱动某个浏览器」。
@@ -1411,7 +1414,7 @@ def _run_sample(
         sample_id=sample_id(task_id, run_id_of(source_name)),
         task_id=task_id,
         title=str(archive.get("title") or ""),
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=str(archive.get("system_prompt") or SYSTEM_PROMPT),
         tools=TOOL_SPECS_BY_SURFACE[surface],
         user_prompt=str(archive.get("user_prompt") or ""),
         provenance=dict(archive.get("provenance") or {}),

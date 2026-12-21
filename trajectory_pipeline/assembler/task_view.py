@@ -119,9 +119,11 @@ __all__ = [
 # ── 工具清单与系统提示词（自己声明，不 import schema） ──────────────
 
 
-#: T 视图的系统提示词。**字面字符串**与
+#: T 视图的系统提示词兜底常量。**字面字符串**与
 #: :data:`trajectory_pipeline.assembler.schema.SYSTEM_PROMPT` 逐字相同，
-#: 由 ``tests/contract/test_t_contract.py::TestSystemPromptConsistent`` 盯住。
+#: 由 ``tests/contract/test_t_contract.py::Test常量同步`` 盯住。
+#: 渲染时优先回放 P1 顶层 ``system_prompt``，缺失（scripted / 历史存档）
+#: 才回落本常量——与 P2 同一口径，保证与 agent 执行逐字一致。
 #: 这条同步纪律很关键——T 视图与 P3 是**两种不同的渲染**，如果 ls_改
 #: 了 P3 的版本而忘改 T，那两套 SFT 训练数据用的就是不同 prompt，
 #: 模型看到的「系统」飘忽不定。
@@ -792,7 +794,7 @@ def to_task_messages(
     """
     msgs: list[dict[str, Any]] = []
 
-    system = _TASK_SYSTEM_PROMPT
+    system = str(archive.get("system_prompt") or _TASK_SYSTEM_PROMPT)
     if system:
         msgs.append({"role": "system", "content": system})
 
@@ -858,7 +860,7 @@ def to_task_openai_messages(
     :func:`to_task_messages` **同款传入**，两段投影才逐条一致（O-5）。
     """
     out: list[dict[str, Any]] = []
-    system = _TASK_SYSTEM_PROMPT
+    system = str(archive.get("system_prompt") or _TASK_SYSTEM_PROMPT)
     if system:
         out.append({"role": "system", "content": system})
 

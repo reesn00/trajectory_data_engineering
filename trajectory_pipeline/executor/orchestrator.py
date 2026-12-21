@@ -29,6 +29,12 @@ from typing import Any, Mapping, Sequence
 
 from trajectory_pipeline.executor import actions
 from trajectory_pipeline.executor.actions import ActionStep, StepLog
+from trajectory_pipeline.executor.agent_env import collect_runtime_env, render_env_block
+from trajectory_pipeline.executor.agent_loop import (
+    AgentBudget,
+    AgentTask,
+    build_system_prompt,
+)
 from trajectory_pipeline.executor.branches import (
     RunLedger,
     SiteOutcome,
@@ -404,6 +410,10 @@ class RunRecord:
     #: 而不进存档，那切片就只剩计划文件与存档的一份人工对表——
     #: 两者一旦错位（存档重跑、计划重生成），**错位是静默的**。
     provenance: dict[str, Any] = field(default_factory=dict)
+    #: agent 执行前生成的 system prompt 全文（含运行环境块）。
+    #: 轨迹组装逐字回放此串，保证执行与最终轨迹 byte 一致。
+    #: 空串 = 历史存档或该路径未生成（组装端回退旧常量）。
+    system_prompt: str = ""
     #: 搜索页被反爬拦截的原因（空 = 没被拦）。
     #:
     #: ⚠️ **这是运行级状态，不是站点级失败分支**，所以刻意**不进**
@@ -683,6 +693,7 @@ class RunRecord:
             "candidate_filter": dict(self.candidate_filter),
             "run_config": dict(self.run_config),
             "provenance": dict(self.provenance),
+            "system_prompt": self.system_prompt,
             "elapsed_ms": self.elapsed_ms,
             "warnings": list(self.warnings),
             "search_observation": _obs_json(self.search_obs),
@@ -1263,6 +1274,7 @@ class Orchestrator:
             )
         self._mode = mode
         self._agent = agent_backend
+        self._env_block = ""
         if hermes_pilot is not None and self._cfg.discovery_path != "aggregator":
             raise ValueError("Hermes 试点仅适用于 aggregator")
         self._hermes_pilot = hermes_pilot
@@ -1409,6 +1421,31 @@ class Orchestrator:
             # 两项断言的分母/判据都在这里，见 RunRecord.run_config。
             run_config=dataclasses.asdict(self._cfg),
         )
+        # 执行前采集一次宿主环境并生成整条轨迹唯一的 system prompt；
+        # 该串同时送入 agent_loop 与 P1 存档，轨迹组装逐字回放。
+        # scripted 路径与纯 Hermes 路径不调用 agent_loop，不生成（留空串，
+        # 组装端回落旧常量）——避免回放一份执行侧从未收到的提示词。
+        self._env_block = ""
+        has_legacy_agent = (
+            self._hermes_target is None
+            or (
+                self._cfg.discovery_path != "direct"
+                and self._hermes_pilot is None
+            )
+        )
+        if self._mode == AGENT and has_legacy_agent:
+            self._env_block = render_env_block(collect_runtime_env())
+            visit_goal = record.user_prompt if record.provenance.get("task_scope") else ""
+            visit_min_urls = minimum_output_urls(
+                record.provenance.get("output_contract")
+            ) or 0
+            budget = getattr(self._agent, "budget", None) or AgentBudget()
+            record.system_prompt = build_system_prompt(
+                AgentTask(title=record.title, url="", goal=visit_goal,
+                          min_urls=visit_min_urls),
+                budget,
+                self._env_block,
+            )
         if self._hermes_pilot:
             record.run_config["intermediate_runtime"] = "hermes"
             record.run_config["hermes_intermediate_hosts"] = sorted(self._hermes_pilot.allowed_hosts)
@@ -2373,6 +2410,8 @@ class Orchestrator:
                     llm_calls=record.llm_calls,
                     host_counts=host_counts,
                     max_per_host=max_per_host,
+                    system_prompt=record.system_prompt or None,
+                    env_block=self._env_block,
                 )
                 visited = await asyncio.wait_for(
                     coro, timeout=self._cfg.per_site_timeout_s
@@ -2523,6 +2562,8 @@ class Orchestrator:
             gatekeeper_events=record.gatekeeper_events,
             # §3.6 账本（A2a-4）：与 ``_visit_guarded`` 同款透传 + 收口盖戳。
             llm_calls=record.llm_calls,
+            system_prompt=record.system_prompt or None,
+            env_block=self._env_block,
         )
         _stamp_llm_calls(record.llm_calls)
         return result

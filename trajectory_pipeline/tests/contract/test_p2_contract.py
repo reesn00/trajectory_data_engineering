@@ -103,6 +103,22 @@ class TestSixPieceShape:
         assert sample.system_prompt == schema.SYSTEM_PROMPT
         assert sample.to_json()["six"]["system_prompt"] == schema.SYSTEM_PROMPT
 
+    def test_系统提示词逐字回放P1落盘串(self, tmp_path):
+        """执行前生成的 system prompt 与轨迹串 byte 一致（含运行环境块）。"""
+        prompt = (
+            "执行前生成的 system prompt\n"
+            "运行环境：\n- 系统：Linux 6.1\n- 平台：linux (x86_64)\n"
+            "- 终端：bash\n- 时间：2026-12-21T00:00:00+00:00\n"
+        )
+        p = tmp_path / "T002__def456.json"
+        p.write_text(
+            json.dumps(_archive(system_prompt=prompt), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        sample = schema.split_archive(p)[0]
+        assert sample.system_prompt == prompt
+        assert sample.to_json()["six"]["system_prompt"] == prompt
+
     def test_闸门不是passed(self, sample):
         """夹具是**老存档**（跑在模块 4 接线之前），闸门必然是 ``not_run``。
 

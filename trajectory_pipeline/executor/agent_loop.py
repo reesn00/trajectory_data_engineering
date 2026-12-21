@@ -1368,8 +1368,10 @@ def _rules_of(task: AgentTask) -> str:
     return "".join(f"{i}. {r}\n" for i, r in enumerate(rules, 1))
 
 
-def _system_prompt(task: AgentTask, budget: AgentBudget) -> str:
-    """system：任务目标 + 工具四件套 + 输出契约 + 纪律（§3.8，A2b 表驱动）。
+def _system_prompt(
+    task: AgentTask, budget: AgentBudget, env_block: str = ""
+) -> str:
+    """system：任务目标 + 工具四件套 + 输出契约 + 纪律 + 运行环境（§3.8，A2b 表驱动）。
 
     三类任务**只换目标句与终局契约**，其余同一个模板：动作空间、观察
     口径、流水线三处共用，是 A2b 敢把 ③④ 并进同一个循环的前提——
@@ -1378,6 +1380,9 @@ def _system_prompt(task: AgentTask, budget: AgentBudget) -> str:
 
     契约例子**随提示词注入**（:data:`_WIRE_FORMAT` / :data:`_REPORT_FORMAT`）：
     契约与提示词同源，改一处改两处必然分叉，而分叉时模型看到的是旧契约。
+
+    ``env_block`` 非空时原样追加在末尾（由 run 级环境快照渲染一次，
+    保证同一次 run 内多个 agent_loop 调用逐字一致）。
     """
     goal = (
         "为用户请求查找本站可核验的正片播放页，说明页面证据与用户要求的对应关系"
@@ -1387,6 +1392,7 @@ def _system_prompt(task: AgentTask, budget: AgentBudget) -> str:
     if task.kind == TASK_PLAY and task.min_urls:
         report_example = ('{"reached": true, "why": "正片正在播放", '
                           '"selected": [{"url": "当前观察中的完整网址", "why": "可播放正片"}]}')
+    env = f"\n{env_block}" if env_block else ""
     return (
         f"你在一个页面内导航，目标是{goal}。\n"
         f"可用工具（每步只能选一个）：\n"
@@ -1403,8 +1409,15 @@ def _system_prompt(task: AgentTask, budget: AgentBudget) -> str:
         f"终局格式（done=true 时 report 必填）：\n{report_example}\n"
         f"- done=false 时 report 必须是 null\n"
         f"- 步数预算 {budget.max_steps} 步，用完就结束\n"
-        f"纪律：\n{_rules_of(task)}"
+        f"纪律：\n{_rules_of(task)}{env}"
     )
+
+
+def build_system_prompt(
+    task: AgentTask, budget: AgentBudget, env_block: str = ""
+) -> str:
+    """构造 agent 执行用的 system prompt（含可选运行环境块）。"""
+    return _system_prompt(task, budget, env_block)
 
 
 def _task_view(task: AgentTask, budget: AgentBudget) -> str:
@@ -1439,6 +1452,7 @@ class _Loop:
         "_calls_made", "_backend", "_escalated", "_seen_hrefs", "_site_url",
         "_read_elements",
         "_seen_interactive", "_navigated",
+        "system_prompt",
     )
 
     def __init__(
@@ -1456,6 +1470,8 @@ class _Loop:
         initial_obs: Observation,
         max_chars: int | None,
         dead_loop: DeadLoopDetector | None,
+        system_prompt: str | None = None,
+        env_block: str = "",
     ) -> None:
         self.driver = driver
         self.escalate = escalate
@@ -1473,8 +1489,14 @@ class _Loop:
         #: （``www.baidu.com/link?url=<密文>``），拿它比会把全部真阳性
         #: 判成「归因对象不明」。
         self._site_url = initial_obs.url
+        resolved_prompt = (
+            system_prompt
+            if system_prompt is not None
+            else _system_prompt(task, budget, env_block)
+        )
+        self.system_prompt = resolved_prompt
         self.messages: list[dict[str, str]] = [
-            {"role": "system", "content": _system_prompt(task, budget)},
+            {"role": "system", "content": resolved_prompt},
             {"role": "user", "content": _task_view(task, budget)},
         ]
         self._pending_obs: Observation | None = None
@@ -2312,6 +2334,8 @@ async def agent_loop(
     llm_calls: list[dict[str, Any]] | None = None,
     max_chars: int | None = None,
     dead_loop: DeadLoopDetector | None = None,
+    system_prompt: str | None = None,
+    env_block: str = "",
 ) -> AgentOutcome:
     """在一个候选站点内**自主导航**，直到「到了 / 放弃 / 被收口」。
 
@@ -2357,6 +2381,8 @@ async def agent_loop(
         initial_obs=initial_obs,
         max_chars=max_chars,
         dead_loop=dead_loop,
+        system_prompt=system_prompt,
+        env_block=env_block,
     )
     return await loop.run()
 
@@ -2376,5 +2402,6 @@ __all__ = [
     "TASK_REFERRAL",
     "UNRESOLVED",
     "agent_loop",
+    "build_system_prompt",
     "parse_instruction",
 ]

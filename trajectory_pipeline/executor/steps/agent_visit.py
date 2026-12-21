@@ -63,6 +63,8 @@ async def agent_visit(
     llm_calls: list[dict[str, Any]] | None = None,
     host_counts: MutableMapping[str, int] | None = None,
     max_per_host: int = 0,
+    system_prompt: str | None = None,
+    env_block: str = "",
 ) -> VisitResult:
     """在一个候选站点内让 agent 自主导航，**把结果与 :func:`~.visit.visit_site`
     记成同一个形状**。**本函数不抛异常**（与 ``visit_site`` 同纪律）。
@@ -146,6 +148,8 @@ async def agent_visit(
             gatekeeper_events=gatekeeper_events,
             llm_calls=llm_calls,
             max_chars=max_chars,
+            system_prompt=system_prompt,
+            env_block=env_block,
         )
         result.note(
             f"agent 循环：{outcome.steps_taken} 步 / {outcome.llm_calls} 次调用"

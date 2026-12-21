@@ -90,6 +90,8 @@ async def _visit(
     title: str = "",
     gatekeeper_events: list[dict[str, Any]] | None = None,
     llm_calls: list[dict[str, Any]] | None = None,
+    system_prompt: str | None = None,
+    env_block: str = "",
 ) -> IntermediateResult:
     """任务③④ 的共用体。**本函数不抛异常**（批处理纪律）。
 
@@ -125,6 +127,8 @@ async def _visit(
         gatekeeper_events=gatekeeper_events,
         llm_calls=llm_calls,
         max_chars=max_chars,
+        system_prompt=system_prompt,
+        env_block=env_block,
     )
     result.note(
         f"agent 循环：{outcome.steps_taken} 步 / {outcome.llm_calls} 次调用"
@@ -186,6 +190,8 @@ async def visit_aggregator_agent(
     title: str = "",
     gatekeeper_events: list[dict[str, Any]] | None = None,
     llm_calls: list[dict[str, Any]] | None = None,
+    system_prompt: str | None = None,
+    env_block: str = "",
 ) -> IntermediateResult:
     """路径 B 的中间页单元（agent 形态）：聚合站落地 → 自主找入口。
 
@@ -200,6 +206,7 @@ async def visit_aggregator_agent(
         max_chars=max_chars, max_links=max_links, engine=engine,
         stats=stats, title=title,
         gatekeeper_events=gatekeeper_events, llm_calls=llm_calls,
+        system_prompt=system_prompt, env_block=env_block,
     )
 
 
@@ -216,6 +223,8 @@ async def visit_article_agent(
     title: str = "",
     gatekeeper_events: list[dict[str, Any]] | None = None,
     llm_calls: list[dict[str, Any]] | None = None,
+    system_prompt: str | None = None,
+    env_block: str = "",
 ) -> IntermediateResult:
     """路径 C 的中间页单元（agent 形态）：文章页落地 → 自主找引荐外链。
 
@@ -231,6 +240,7 @@ async def visit_article_agent(
         max_chars=max_chars, max_links=max_links, engine=engine,
         stats=stats, title=title,
         gatekeeper_events=gatekeeper_events, llm_calls=llm_calls,
+        system_prompt=system_prompt, env_block=env_block,
     )
 
 

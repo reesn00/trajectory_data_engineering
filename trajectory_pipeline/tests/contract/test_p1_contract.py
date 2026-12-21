@@ -113,6 +113,9 @@ class Test字段集一致:
             # 之前是 dict 注入不在 to_json 里,现在 to_json 落两键,
             # test_真实存档字段与契约一致 的 _NEW_OPTIONAL 不再含它们。
             "run_id", "batch_id",
+            # agent 执行前生成的 system prompt 全文（含运行环境块）。
+            # 轨迹组装逐字回放此串；空串 = scripted / 历史存档，回落旧常量。
+            "system_prompt",
         }
         assert actual == expected, (
             f"顶层字段漂移：多 {actual - expected} / 少 {expected - actual}。"
@@ -365,7 +368,7 @@ class TestOnRealArchives:
         # 于是每加一个，老档的覆盖数就少一个。把它写成常数 3 的话，
         # 每次加字段都要有人想起来 +1，而那一天多半是想不起来——
         # 于是红的是这条测试，它却指向了错的地方。
-        _NEW_OPTIONAL = frozenset({"executor_mode", "llm_calls"})
+        _NEW_OPTIONAL = frozenset({"executor_mode", "llm_calls", "system_prompt"})
         expected = _keys_of(ORCH_SRC, "to_json")
         seen: set[str] = set()
         for p in _real_archives():
