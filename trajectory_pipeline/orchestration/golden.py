@@ -7,7 +7,7 @@ from pathlib import Path
 from . import golden_specs, runner, transaction as tx
 from .layout import RunLayout, confined, source_folder
 from .planner import Plan, Step
-from .registry import DELIVERY_SPECS
+from .registry import DELIVERY_SPECS, NATIVE_SCOUT_DELIVERY_SPECS
 from .ledger import batch_lock, digest, exclusive, save
 
 
@@ -27,6 +27,10 @@ def files(root, folders, *, flat=False):
 
 
 FOLDERS = ("golden", "calibration", "feedback")
+
+
+class NativeReleaseNotReady(tx.Conflict):
+    pass
 
 
 def workspace_files(root):
@@ -76,6 +80,103 @@ def verified_delivery(data):
     return digest(ledger)
 
 
+def verified_native_delivery(data: Path, purpose: str) -> str:
+    """Restore a Hermes delivery and check its eligibility for the upload purpose."""
+    from trajectory_pipeline.evaluation.scout.native import select_targets
+    from trajectory_pipeline.evaluation.trajectory_eval.acceptance import reviewable_d5_vetoes
+
+    layout = RunLayout(data)
+    ledger = json.loads(tx.checked(layout.ledger))
+    desc = ledger["plan"]
+    stages = desc["stages"]
+    specs = NATIVE_SCOUT_DELIVERY_SPECS
+    if (ledger["identity"] != digest(desc) or desc["scope"] != "native_scout_delivery"
+            or desc["batch_id"] != data.name or Path(desc["root"]) != data
+            or len(stages) != len(specs)
+            or len({item["id"] for item in stages}) != len(stages)
+            or set(ledger["stages"]) != {item["id"] for item in stages}):
+        raise tx.Conflict("Hermes delivery plan not confirmed")
+    plan = Plan(data.name, layout, (), desc["scope"])
+    restored = {}
+    by_stage = {}
+    gold_ref = None
+    for item, spec in zip(stages, specs, strict=True):
+        step_id = item["id"]
+        row = ledger["stages"][step_id]
+        input_kinds = {"plan": "plan"} if spec.stage == "preflight" else spec.inputs
+        if ((item["plugin"], item["stage"], item["version"]) !=
+                (spec.plugin, spec.stage, spec.version) or not item["enabled"]
+                or row["status"] != "passed" or set(item["inputs"]) != set(input_kinds)):
+            raise tx.Conflict("Missing Hermes delivery check")
+        bindings = {key: restored[owner][name] for key, (owner, name) in item["inputs"].items()}
+        if spec.stage == "native_audit" and item["params"].get("use_judge"):
+            gold_ref = runner.native_gold_ref(layout, data.name)
+            if gold_ref is None:
+                raise tx.Conflict("Missing Hermes calibration input")
+            input_kinds = dict(input_kinds, gold="native_gold")
+            bindings["gold"] = gold_ref
+        if (any(ref.kind != input_kinds[key] for key, ref in bindings.items())
+                or row["inputs"] != {key: ref.fingerprint for key, ref in bindings.items()}):
+            raise tx.Conflict("Changed Hermes delivery input")
+        step = Step(step_id, spec, item["params"], {}, (), True, "stop")
+        restored[step_id] = by_stage[spec.stage] = runner.restore(plan, step, row)
+
+    audit = json.loads(tx.checked(layout.members("native_report")))
+    native = by_stage["build_native"]["native_root"]
+    if (audit["batch_id"] != data.name or audit["native_fingerprint"] != native.fingerprint
+            or audit["p1_fingerprint"] != by_stage["run"]["p1_root"].fingerprint
+            or audit["acceptance"]["execution_acceptance"] != "passed"
+            or audit["metrics"]["rejected"] != 0 or audit["native"]["blocked"] is not False):
+        raise tx.Conflict("Hermes execution evidence not accepted")
+    quality = audit["release_decision"]["decision"]
+    if gold_ref is not None and audit.get("calibration_input", {}).get("gold_fingerprint") != gold_ref.fingerprint:
+        raise tx.Conflict("Changed Hermes calibration evidence")
+    vetoes = ()
+    if purpose == "release_delivery":
+        if (ledger["decision"] != "go" or quality != "go" or gold_ref is None
+                or audit["native"]["d10_calibration"]["incomplete"] is not False):
+            raise NativeReleaseNotReady("Hermes release delivery requires batch and quality decisions of go")
+    elif purpose == "manual_review" and ledger["decision"] == "blocked" and quality == "pause":
+        vetoes = reviewable_d5_vetoes(audit)
+        if not vetoes or list(vetoes) != audit.get("reviewable_d5_vetoes"):
+            raise tx.Conflict("Hermes quality pause is ineligible for manual review")
+    elif (purpose != "manual_review" or ledger["decision"] not in {"go", "insufficient"}
+          or quality not in {"go", "insufficient"}):
+        raise tx.Conflict("Hermes batch is ineligible for manual review")
+
+    meta = json.loads(tx.checked(tx.safe_path(data, "scout/scout_meta.json")))
+    if meta.get("judgement_trustworthy") is not True:
+        raise tx.Conflict("Untrusted Scout results")
+    views = by_stage["build_native_views"]["task_views_root"]
+    targets = select_targets(native.path, [tx.safe_path(data, name) for name in views.files])
+    expected, units = {}, {}
+    for record in targets:
+        ctx = record.meta["execution"]
+        tid = ctx["task_trajectory_id"]
+        expected[tid] = (record.task_id, ctx["run_id"])
+        units.setdefault(tid, []).append(record.trajectory_id)
+    rows = [json.loads(line) for line in tx.checked(layout.members("candidates")).splitlines()]
+    if (not expected or len(rows) != len(expected)
+            or {row["trajectory_id"]: (row["task_id"], row["run_id"]) for row in rows} != expected
+            or any(row["unit_outcomes"] != units[row["trajectory_id"]] for row in rows)):
+        raise tx.Conflict("Hermes Scout candidates do not match target views")
+    if vetoes:
+        unit_rows = [json.loads(line) for line in tx.checked(tx.safe_path(data, "scout/scout.jsonl")).splitlines()]
+        scout_vetoes = {row["unit_id"] for row in unit_rows
+                        if row["unit_id"] in units.get(row["sample_id"], ()) and any(
+            score["dimension"] == "d5" and score["score"] == 1 and score["is_veto"] is True
+            for score in row["scores"]
+        )}
+        flagged = {row["trajectory_id"] for row in rows if any(
+            score["dimension"] == "d5" and score["score"] == 1 and score["is_veto"] is True
+            for score in row["scores"]
+        )}
+        if not set(vetoes) <= scout_vetoes or any(
+                set(ids).intersection(vetoes) and tid not in flagged for tid, ids in units.items()):
+            raise tx.Conflict("Hermes Scout candidates do not preserve the reviewed D-5 vetoes")
+    return digest(ledger)
+
+
 def inputs(plan):
     params = plan.steps[0].params
     source = source_folder(plan, params["source"])
@@ -112,7 +213,9 @@ def inputs(plan):
         binding = label_studio.destination()
     if any(s.spec.stage == "from_scout" or (s.spec.plugin == "evaluation"
            and s.spec.effect == "EXTERNAL_WRITE") for s in plan.steps):
-        binding["delivery"] = verified_delivery(data)
+        purpose = params.get("purpose")
+        binding["delivery"] = (verified_native_delivery(data, purpose) if purpose
+                               else verified_delivery(data))
     identity = digest([runner.describe(plan), base, inbox, data.name, evidence, binding])
     return identity, source, workspace, data, base, inbox
 
@@ -138,15 +241,25 @@ async def execute(plan, *, dry_run=False, resume=False, approval=None, rollback=
     if rollback or plan.scope != "golden" or (resume and dry_run):
         raise ValueError("Invalid workspace operation")
     golden_specs.check(plan.steps)
-    token, source, workspace, data, base, inbox = inputs(plan)
     step = plan.steps[0]
+    try:
+        token, source, workspace, data, base, inbox = inputs(plan)
+    except NativeReleaseNotReady:
+        return dict(decision="blocked", reason="quality_not_released", exit_code=1)
     remote = golden_specs.remote(step)
     protected = remote or step.spec.effect == "MUTATE"
     preview = dict(decision="preview", approval=token, exit_code=0, plan=runner.describe(plan),
                    data_batch=data.name, input_files=len(base) + len(inbox),
                    target={k: step.params[k] for k in ("version", "scope", "project_id", "limit",
-                                                      "owner", "apply") if k in step.params})
+                                                      "owner", "apply", "purpose") if k in step.params})
     if dry_run:
+        if step.params.get("purpose"):
+            from .plugins import label_studio
+
+            check_references(data, files(data, ("scout", "views", "task_views")))
+            exports = label_studio.scout_upload_plan(step, data)
+            preview["tasks"] = len(exports.tasks)
+            preview["predictions"] = len(exports.predictions)
         return preview
     if not resume and protected and (approval != token or not step.params.get("apply", True)):
         return dict(preview, decision="unauthorized", exit_code=2)

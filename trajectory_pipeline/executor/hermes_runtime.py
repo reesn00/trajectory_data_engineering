@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from trajectory_pipeline.executor import task_events
 from trajectory_pipeline.executor.agent_env import collect_runtime_env, render_env_block
 from trajectory_pipeline.executor.hermes_checkpoint import write_snapshot
 
@@ -108,6 +109,11 @@ class HermesRuntime:
                 # Hermes 在 Worker 内自建 system prompt，执行前在父进程采集一次环境块下发。
                 request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path),
                                env_block=render_env_block(collect_runtime_env()))
+                if events := task_events.current():
+                    with events.worker(request, path) as result:
+                        request["event_path"] = str(path.with_suffix(".events.jsonl"))
+                        result["trace"] = await self._run_node(request, path, seconds)
+                        return result["trace"]
                 return await self._run_node(request, path, seconds)
 
     async def _run_node(self, job, path, seconds):
@@ -158,11 +164,15 @@ class HermesRuntime:
     def committed(self, record: Any) -> None:
         if self.recovery_dir is None or self.recovery_dir.is_symlink():
             return
+        manifest = getattr(record, "event_manifest", None) or {}
+        ids = set(manifest.get("workers", []))
         for node in (*record.intermediates, *record.visits):
             trace = getattr(node, "hermes_trace", None) or {}
-            uid = trace.get("trajectory_id", "")
+            ids.add(trace.get("trajectory_id", ""))
+        for uid in ids:
             if uid in self._pending:
                 (self.recovery_dir / (uid + ".json")).unlink(missing_ok=True)
+                (self.recovery_dir / (uid + ".events.jsonl")).unlink(missing_ok=True)
                 self._pending.remove(uid)
 
     async def preflight(self, *, aggregator: bool) -> None:
@@ -174,6 +184,11 @@ class HermesRuntime:
     async def _execute(self, job):
         with TemporaryDirectory(prefix="tp-hermes-") as tmp:
             home = Path(tmp)
+            (home / "SOUL.md").write_text(
+                "你是智能助手。回答直接，详略随任务调整。省去客套、复述和重复的过程说明。"
+                "依据证据给出结论，明确说明不确定之处。完成任务后简述结果、验证情况及待办项。",
+                encoding="utf-8",
+            )
             reader = home / "plugins" / "p1reader"
             reader.mkdir(parents=True)
             shutil.copytree(self.plugin, reader.parent / "camofox")

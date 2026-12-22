@@ -15,6 +15,7 @@ from typing import Callable
 from .assembler.contracts import output_contract
 from .collection_clients import make_rationale_writer
 from .common.atomic import write_json_atomic
+from .common.task_events import VERSION as EVENT_VERSION, read_events
 from .executor.archive import P1Archive, scan_credentials
 from .executor.batch import execute_batch, planned_task
 from .executor.browser.camofox_session import CamofoxSession
@@ -54,7 +55,7 @@ def _hosts(params):
 def _runtime_identity(params):
     if params["executor_mode"] == "scripted":
         return {"runtime": "scripted"}
-    return {"runtime": "hermes", "hosts": sorted(_hosts(params)),
+    return {"runtime": "hermes", "event_schema": EVENT_VERSION, "hosts": sorted(_hosts(params)),
             **({"workers": params["workers"]} if params.get("workers", 1) != 1 else {}),
             "revision": HERMES_REVISION, "plugin_sha256": PLUGIN_SHA256,
             "usd_per_million": params.get("hermes_usd_per_million"),
@@ -201,6 +202,13 @@ def _pool_fingerprint(archive, batch_id):
                                     kind="negative_pool", schema_version="1").fingerprint
 
 
+def _verify_events(root, path, row):
+    run = json.loads(path.read_text("utf-8"))
+    read_events(root, run)
+    if row["trajectory_id"] != run["event_manifest"]["trajectory_id"]:
+        raise ValueError("Event journal identity mismatch")
+
+
 def pool_matches_commit(root, batch_id, files):
     """Compare the actual write snapshot without recomputing historical membership."""
     journal = json.loads((root / "orchestration/collection.json").read_text("utf-8"))
@@ -210,6 +218,11 @@ def pool_matches_commit(root, batch_id, files):
             or len(tasks) != len(files) or {t["path"] for t in tasks} != set(files)):
         return False
     for task in tasks:
+        if task.get("trajectory_id"):
+            try:
+                _verify_events(root, root / task["path"], task)
+            except (OSError, KeyError, TypeError, ValueError):
+                return False
         receipt = re.fullmatch(r"eligible=(\d+),added=(\d+)", task.get("receipt") or "")
         if (task["state"] != TaskState.COMPLETE.value or not receipt
                 or int(receipt[2]) > int(receipt[1])
@@ -290,6 +303,8 @@ async def collect(root: Path, plan: LoadedPlan, fingerprint: str, params: dict,
                 if (not row.get("receipt") or path.is_symlink() or
                         _manifest(root, path, plan.batch_id).fingerprint != row["fingerprint"]):
                     raise ValueError("Unverified prior commit")
+                if params["executor_mode"] == "agent":
+                    _verify_events(root, path, row)
                 report.paths.append(path)
             elif state != TaskState.FAILED or path.exists():
                 raise ValueError("Incomplete task state")
@@ -333,6 +348,7 @@ async def collect(root: Path, plan: LoadedPlan, fingerprint: str, params: dict,
             intent = TaskCheckpoint(plan.batch_id, fingerprint, task.index, task_key,
                                     run_id, TaskState.STARTED)
             row = tasks[index] = dict(task=task_key, run_id=run_id, path=path.name,
+                                      trajectory_id=uuid.uuid4().hex if params["executor_mode"] == "agent" else None,
                                       state=intent.state.value)
             active.add(task.index)
             report.attempted += 1
@@ -341,7 +357,8 @@ async def collect(root: Path, plan: LoadedPlan, fingerprint: str, params: dict,
             data["peak_active"] = max(data.get("peak_active", 0), report.peak_active)
             persist()
             mark_progress()
-            job = replace(planned_task(task, output_contract(task.task_id) or {}), run_id=run_id)
+            job = replace(planned_task(task, output_contract(task.task_id) or {}), run_id=run_id,
+                          trajectory_id=row["trajectory_id"])
             result = await execute_batch([job], archive=writer, batch_id=plan.batch_id,
                                          emit=lambda _: None, **runtime)
             state = TaskState.COMPLETE if result.ok else TaskState.FAILED

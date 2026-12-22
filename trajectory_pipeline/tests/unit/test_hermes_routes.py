@@ -10,6 +10,7 @@ from trajectory_pipeline.executor import orchestrator as orch
 from trajectory_pipeline.executor.hermes_routes import HermesRoutes
 from trajectory_pipeline.executor.steps.search import Candidate
 from trajectory_pipeline.executor.steps.visit import VisitResult
+from trajectory_pipeline.executor.task_events import TaskEvents
 from trajectory_pipeline.native_traces import project_run, rejection
 from trajectory_pipeline.perception.base import Decision, Observation, Q
 from trajectory_pipeline.tests.unit.test_hermes_initialization import _empty
@@ -65,6 +66,23 @@ def test_untrusted_selection_keeps_discovery_order(choice):
     routes.advance(0, result, options, {})
     assert routes.queue == candidates
     assert result.hermes_trace["meta"]["recovery"]["strategy"] == "original_order"
+
+
+@pytest.mark.parametrize("choice,counts,reason", [
+    (3, {}, "not_offered"), (2, {"video.test": 1}, "unavailable"), (2, {}, "accepted"),
+])
+def test_log_candidate_admission(tmp_path, choice, counts, reason):
+    candidates = _candidates(FIRST, SECOND, URL)
+    routes = HermesRoutes(candidates, HOSTS, 3, 1)
+    options = routes.options(0, {})
+    result = VisitResult(candidate=candidates[0], hermes_trace=_failure(options, choice))
+    journal = TaskEvents(tmp_path, batch_id="b", task_id="t", run_id="r", trajectory_id="id")
+    with journal.capture("播放星河", "星河", {}):
+        routes.advance(0, result, options, counts)
+    _, decision = map(json.loads, journal.path.read_bytes().splitlines())
+    assert decision["kind"] == "guardrail" and decision["name"] == "next_candidate"
+    assert decision["result"]["choice"] == choice and decision["result"]["reason"] == reason
+    assert routes.queue[1].url == (URL if reason == "accepted" else SECOND)
 
 
 @pytest.mark.parametrize("cause", ["paywall", "captcha", "timeout", "pair", "changed", "budget"])

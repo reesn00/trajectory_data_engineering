@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
-from trajectory_pipeline.executor import actions
+from trajectory_pipeline.executor import actions, task_events
 from trajectory_pipeline.executor.actions import StepLog
 from trajectory_pipeline.executor.browser.page_driver import (
     DriverError,
@@ -498,7 +498,7 @@ def judge_player(
     #    这里是**脚本链的唯一一道闸**；两条链共用本函数，加在这里不重复。
     if _record_challenge(ledger, result, player_obs, stage="播放页"):
         return
-    player = perceptor.decide(Q.PLAYER_OK, player_obs)
+    player = task_events.decide(perceptor, Q.PLAYER_OK, player_obs)
     play_url = player_obs.url or result.landed_url
     if verified_request is not None:
         title, goal = verified_request

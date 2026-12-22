@@ -10,10 +10,11 @@ from importlib import import_module
 from pathlib import Path
 from typing import Mapping
 
+from trajectory_pipeline.common.task_events import read_events
 from trajectory_pipeline.storage.manifest import ArtifactManifest
 
 from .contracts import ArtifactRef, EXIT, Handler, StageContext
-from .layout import confined
+from .layout import RunLayout, confined
 from .ledger import digest, exclusive, save
 from .planner import Plan, Step
 
@@ -34,7 +35,9 @@ def decision(plan: Plan, rows: dict) -> tuple[str, int]:
     states = {k: row["status"] for k, row in rows.items()}
     if "error" in states.values():
         return "error", 2
-    if "failed" in states.values():
+    if "failed" in states.values() or any(
+        row.get("metrics", {}).get("quality_vetoes") for row in rows.values()
+    ):
         return "blocked", 1
     if len(rows) != len(plan.steps) or "paused" in states.values() or any(
         s.spec.required and states.get(s.id) != "passed" for s in plan.steps
@@ -60,7 +63,10 @@ def capture(plan, step, name, files):
         raise ValueError("empty manifest")
     for member in members:
         path = root / member
-        if kind in {"plan", "review_record", "candidates", "p1_report", "scores", "scout_stats", "native_report"}:
+        if kind == "p1_set" and path.parent == root and step.params.get("executor_mode") == "agent":
+            read_events(root, json.loads(path.read_text("utf-8")))
+        if kind in {"plan", "review_record", "candidates", "p1_report", "scores", "scout_stats",
+                    "native_report", "event_audit", "trajectory_audit"}:
             if path != expected:
                 raise ValueError("unexpected file")
         elif path.parent != expected or (kind == "p1_set" and
@@ -68,6 +74,18 @@ def capture(plan, step, name, files):
             raise ValueError("unexpected directory")
     return ArtifactRef(name, plan.layout.location(kind), kind, step.id, plan.batch_id,
                        step.spec.version, manifest.fingerprint, members)
+
+
+def native_gold_ref(layout: RunLayout, batch_id: str) -> ArtifactRef | None:
+    """Bind the submitted calibration file to the audit before any judge request."""
+    from .transaction import fingerprint
+
+    path = layout.members("native_gold")
+    identity = fingerprint(path)
+    if identity is None:
+        return None
+    return ArtifactRef("gold", path, "native_gold", "", batch_id, "1", identity,
+                       (path.relative_to(layout.root).as_posix(),))
 
 
 def restore(plan, step, row):
@@ -124,6 +142,7 @@ def _finish(plan, step, result, row):
         code = finding.code if finding.code in {
             "negative_not_pooled", "missing_input", "untrusted", "invalid_output",
             "evidence_rejected", "review_stale", "circuit_open", "incomplete",
+            "quality_veto_for_review",
             "refine_failed", "quota_exhausted", "refine_quality", "budget_exhausted", "semantic_fallback",
             "hermes_hosts_required", "hermes_unavailable", "hermes_requires_camofox_agent",
             "runtime_changed", "driver_unavailable", "model_unavailable", "model_changed", "pool_changed",
@@ -144,7 +163,8 @@ def _finish(plan, step, result, row):
                                "calls", "attempted", "reused", "peak_active", "degraded", "fallbacks", "excluded", "blocked", "sites",
                                "positive", "negative", "quarantine", "quarantine_data",
                                "quarantine_llm", "quarantine_branch", "llm_failure_total", "llm_circuit_open",
-                               "scored", "undetermined", "not_run", "units", "missing_source", "skip"}
+                               "scored", "undetermined", "not_run", "units", "missing_source", "skip",
+                               "quality_vetoes"}
                       and type(v) is int}
     if status == "passed" and step.spec.validate_result and not step.spec.validate_result(result):
         status = "failed"
@@ -262,6 +282,11 @@ async def execute(plan: Plan, *, resume: bool = False,
                     owner = by_id[dependency]
                     if owner.spec.stage in {"evidence_review", "scout_aggregate", "scorers"}:
                         restore(plan, owner, rows[dependency])
+                calibrated_audit = spec.stage == "native_audit" and step.params.get("use_judge")
+                if calibrated_audit:
+                    gold = native_gold_ref(plan.layout, plan.batch_id)
+                    if gold is not None:
+                        inputs["gold"] = gold
                 row["inputs"] = {k: ref.fingerprint for k, ref in inputs.items()}
                 # A successful prefix can belong to the previous shorter plan.
                 # Its ledger already has the full manifests, so only consult the
@@ -271,7 +296,15 @@ async def execute(plan: Plan, *, resume: bool = False,
                     previous = _reconcile(plan, step, previous, identity)
                 recovering = previous.get("started", False)
                 if recovering and previous["inputs"] != row["inputs"] and spec.effect != "READ_ONLY":
-                    raise ValueError("input changed")
+                    editable_gold = (
+                        calibrated_audit and previous.get("status") in {"paused", "error"}
+                        and not previous.get("checkpoint", {}).get("attempt")
+                        and not previous.get("artifacts")
+                        and {k: v for k, v in previous["inputs"].items() if k != "gold"} ==
+                        {k: v for k, v in row["inputs"].items() if k != "gold"}
+                    )
+                    if not editable_gold:
+                        raise ValueError("input changed")
                 if (previous.get("status") == "passed" and spec.resume_policy in {"REUSE", "CHECKPOINT"}
                         or spec.resume_policy == "RECONCILE" and previous.get("status") in {"passed", "failed"}
                         and previous.get("artifacts")):
@@ -294,8 +327,14 @@ async def execute(plan: Plan, *, resume: bool = False,
                     save(path, data)
 
                 params = deepcopy(step.params)
-                if spec.stage == "preflight" and any(s.spec.stage == "scorers" for s in plan.steps):
+                if spec.stage == "preflight" and any(
+                    s.spec.stage in {"scorers", "native_scout"}
+                    or (s.spec.stage == "native_audit" and s.params.get("use_judge"))
+                    for s in plan.steps
+                ):
                     params["require_judge"] = True
+                if spec.stage == "native_audit" and plan.scope == "native_scout_delivery":
+                    params["allow_quality_veto_for_review"] = True
                 ctx = StageContext(plan.layout.root, plan.batch_id, step.id, params,
                                    inputs, recovering, checkpoint, row["checkpoint"].copy())
                 result = _handler(step, handlers)(ctx)

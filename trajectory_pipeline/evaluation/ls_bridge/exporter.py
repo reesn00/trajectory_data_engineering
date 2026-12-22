@@ -766,7 +766,7 @@ def export_batch(
     scout_dir: Path,
     *,
     settings: LSSettings | None = None,
-    buckets: Iterable[str] = ("positive", "negative"),
+    buckets: Iterable[str] | None = None,
     views_root: str | Path | None = None,
     task_views_root: str | Path | None = None,
     limit: int | None = None,
@@ -792,12 +792,15 @@ def export_batch(
 
     if legacy_unit_trajectory:
         return _export_batch_legacy_unit(
-            scout_dir, settings=settings, buckets=buckets,
+            scout_dir, settings=settings, buckets=("positive", "negative") if buckets is None else buckets,
             views_root=views_root, limit=limit,
         )
 
     # ── trajectory 主路径 ──
     records = read_trajectory_records(Path(scout_dir))
+    if buckets is not None:
+        selected = frozenset(buckets)
+        records = [(bucket, row) for bucket, row in records if bucket in selected]
     if limit is not None:
         records = records[: max(0, int(limit))]
 

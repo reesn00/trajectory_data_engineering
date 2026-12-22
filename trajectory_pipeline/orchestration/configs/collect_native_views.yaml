@@ -1,0 +1,77 @@
+schema: 1
+name: collect_native_views
+run:
+  batch_id: collect_native_views_001
+defaults:
+  on_fail: stop
+  llm_profile: default
+  observation_mode: semantic
+stages:
+  - id: plan
+    plugin: task_generation
+    stage: sample
+    params:
+      n: 1
+      seed: 7
+      out: "${run.root}/plan.json"
+
+  - id: preflight
+    plugin: task_execution
+    stage: preflight
+    needs: [plan]
+
+  - id: run
+    plugin: task_execution
+    stage: run
+    needs: [plan, preflight]
+    params:
+      plan: "${stages.plan.artifacts.plan}"
+      executor_mode: agent
+      driver: camofox
+      perceptor: llm
+      guard_policy: default
+      budget: {max_candidates: 20, agent_max_steps: 22, per_site_timeout_s: 510}
+      llm_profile: agent
+
+  - id: check_archives
+    plugin: guardrail_flow
+    stage: archives_gate
+    needs: [run]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: evidence_review
+    plugin: guardrail_flow
+    stage: evidence_review
+    needs: [check_archives]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: native
+    plugin: trajectory_synthesis
+    stage: build_native
+    needs: [evidence_review]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: p1_report
+    plugin: validation
+    stage: p1_report
+    needs: [run]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+
+  - id: native_views
+    plugin: trajectory_synthesis
+    stage: build_native_views
+    needs: [native]
+    params:
+      native_root: "${stages.native.artifacts.native_root}"
+
+  - id: audit
+    plugin: evaluation
+    stage: native_audit
+    needs: [native, p1_report]
+    params:
+      p1_root: "${stages.run.artifacts.p1_root}"
+      native_root: "${stages.native.artifacts.native_root}"

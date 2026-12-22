@@ -57,10 +57,13 @@ Copy-Item trajectory_pipeline/orchestration/configs/collect_delivery.yaml output
 | `plan.json`、`<task>__<run>.json` | 抽样计划与 P1 原始存档 |
 | `orchestration/run.json`、`orchestration/collection.json` | 阶段台账与采集台账 |
 | `orchestration/review.json` | 证据复核单。待复核时，阶段状态为 `paused` |
-| `native/records.jsonl`、`native/training.jsonl` | Hermes 节点评估记录与训练消息 |
+| `events/<task>__<run>.jsonl`、`native/records.jsonl` | 任务事件流与每轮一条的完整回放，OpenAI 消息见 `openai` 字段 |
+| `native/nodes.jsonl`、`native/training.jsonl`、`native/supervision.jsonl` | Hermes 节点评估记录、原生训练消息与监督索引 |
 | `native/preview.jsonl`、`native/quality.json` | 合格的测试样例与节点导出检查结果 |
 | `orchestration/p1_report.json`、`orchestration/native_audit.json` | P1 批次汇总与原生交付审计 |
 | `refined/`、`samples/`、`views/`、`task_views/`、`scout/` | 脚本交付的精炼结果、P2/P3/T 与 Scout 产物 |
+
+Hermes 新批次使用[任务级事件流](trajectory_pipeline/docs/任务级事件流与OpenAI全动作轨迹方案.md)。完整回放包含固定编排和独立感知动作。训练只使用筛选后的原生节点。启用 `build_native_views` 后，按任务 ID 对应的轨迹读取 `views/<trajectory_id>_openai.json`。缺少事件清单的旧归档无法重新导出。
 
 先从 `orchestration/run.json` 找最早未通过的阶段。证据复核暂停时，按 P1 填写复核单，再使用同一份配置恢复。验收已有 Hermes 批次时，将下面的 `my_batch` 替换为实际批次目录名。
 

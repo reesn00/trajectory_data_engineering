@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
-from trajectory_pipeline.executor import actions
+from trajectory_pipeline.executor import actions, task_events
 from trajectory_pipeline.executor.actions import StepLog
 from trajectory_pipeline.executor.browser.page_driver import DriverError, PageDriver
 from trajectory_pipeline.executor.steps import reachability, search
@@ -226,7 +226,8 @@ async def resolve_referral(
     # 采集不到落地 ≠ 负结论，dropped 而不是记账）。
     step_open = steplog.act(actions.new_tab(link_href))
     try:
-        await driver.new_tab(link_href)
+        with task_events.action("new_tab", {"url": link_href}) as receipt:
+            receipt["result"] = await driver.new_tab(link_href)
     except Exception as exc:
         steplog.settle(step_open, error=f"开 tab 失败: {exc}")
         bump("referral_new_tab_failed")
@@ -234,7 +235,9 @@ async def resolve_referral(
 
     # ── 观察：直接落地 / 重定向 / 确认页的分叉全在这份观察上 ──────
     try:
-        obs: Observation = await driver.observe(max_chars=max_chars)
+        with task_events.action("observe", {"url": link_href}) as receipt:
+            obs: Observation = await driver.observe(max_chars=max_chars)
+            receipt["result"] = {"url": obs.url, "page_title": obs.page_title}
     except DriverError as exc:
         steplog.settle(step_open, error=f"外链观察失败: {exc}")
         await _close(driver, steplog)
@@ -314,7 +317,8 @@ async def _close(driver: PageDriver, steplog: StepLog) -> None:
     """关掉校验用 tab。失败只记动作流 error，不影响解析结果。"""
     step = steplog.act(actions.close_tab())
     try:
-        await driver.close_tab()
+        with task_events.action("close_tab", {}):
+            await driver.close_tab()
     except Exception as exc:
         steplog.settle(step, error=f"关 tab 失败: {exc}")
 

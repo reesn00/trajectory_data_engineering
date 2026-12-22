@@ -49,6 +49,7 @@ def project_run(run: dict, source: str = "") -> list[dict[str, Any]]:
                 continue
             meta = dict(trace["meta"]) if isinstance(trace.get("meta"), dict) else {}
             context = {
+                "task_trajectory_id": (run.get("event_manifest") or {}).get("trajectory_id"),
                 "source": source, "role": role, "index": index, "driver": run.get("driver"),
                 "task_id": run.get("task_id"), "title": run.get("title"),
                 "batch_id": run.get("batch_id"), "run_id": run.get("run_id"),

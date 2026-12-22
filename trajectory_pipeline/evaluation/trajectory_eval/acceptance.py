@@ -5,11 +5,11 @@ import json
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from trajectory_pipeline.assembler.native import export_native
 from trajectory_pipeline.collection import pool_matches_commit
-from trajectory_pipeline.evaluation.trajectory_eval import inputs, native
+from trajectory_pipeline.evaluation.trajectory_eval import inputs, native, states
 from trajectory_pipeline.evaluation.trajectory_eval.report import EvalReport
 from trajectory_pipeline.executor.archive import select_archives
 from trajectory_pipeline.executor.hermes_access import access_diagnosis
@@ -18,6 +18,39 @@ from trajectory_pipeline.executor.negative_rules import pool_member_keys
 from trajectory_pipeline.executor.plan import load_plan
 from trajectory_pipeline.native_traces import rejection, verified_assessment
 from trajectory_pipeline.storage.manifest import ArtifactManifest
+
+
+def reviewable_d5_vetoes(audit: Mapping[str, Any]) -> tuple[str, ...]:
+    """Identify a quality pause attributable only to D-5 vetoes on accepted targets."""
+    metrics = audit["native"]
+    if (audit["release_decision"]["decision"] != "pause"
+            or audit["acceptance"]["execution_acceptance"] != "passed"
+            or audit["metrics"]["rejected"] != 0 or metrics["blocked"] is not False
+            or metrics["d10_calibration"]["below_threshold"] is not False):
+        return ()
+    targets = {node["trajectory_id"] for node in audit["acceptance"]["targets"]
+               if node["rejection"] is None}
+    vetoes = []
+    for row in audit["trajectories"]:
+        tid = row["trajectory_id"]
+        if (row["validation"]["fatal"] or row["status"] in {
+            states.STATUS_INVALID, states.STATUS_ARBITRATION,
+        } or any(reading.get("status") == "不通过" for reading in row["run_asserts"].values())):
+            return ()
+        if row["status"] != states.STATUS_FAILED and not row["veto"]:
+            continue
+        sites = row["sites"]
+        if (tid not in targets or row["status"] != states.STATUS_FAILED or row["veto"] is not True
+                or len(sites) != 1 or sites[0]["unit_id"] != tid):
+            return ()
+        scores = sites[0]["track_a"]
+        dimensions = {dim for dim in states.VETO_DIMENSIONS
+                      if scores.get(dim, {}).get("state") == states.SCORED
+                      and scores[dim]["score"] == 1}
+        if dimensions != {"D-5"}:
+            return ()
+        vetoes.append(tid)
+    return tuple(vetoes)
 
 
 def _read(path):
@@ -239,7 +272,7 @@ def inspect_batch(root: Path) -> dict[str, Any]:
                        or (folder / p.name).read_bytes() != p.read_bytes() for p in files))):
             problems.append("export_mismatch")
             return failure
-        records = inputs.load_records(Path(tmp) / "records.jsonl").records if metrics["nodes"] else []
+        records = inputs.load_records(Path(tmp) / "nodes.jsonl").records if metrics["nodes"] else []
         report = native.evaluate_paths(paths, records=records)
     result = summarize(collection, report, records)
     result["export"] = "verified" if folder.exists() else "projected_only"

@@ -1,10 +1,13 @@
 """Adapt the shared refine and build services to the registered file contracts."""
+import json
 from contextlib import ExitStack, closing
 from threading import Lock
 from pathlib import Path
 
 from trajectory_pipeline import storage
+from trajectory_pipeline.assembler.native_views import render_native_views
 from trajectory_pipeline.common import refine_sidecar
+from trajectory_pipeline.common.atomic import write_json_atomic
 from trajectory_pipeline.llm.client import CircuitBreaker, LLMClient, LLMConfig
 from trajectory_pipeline.refine.batch import execute_refine, plan_refine, reusable_entries
 from trajectory_pipeline.refine.checkpoints import RefinementJournal
@@ -174,6 +177,32 @@ def build_native(ctx: StageContext) -> StageResult:
     if not paths:
         return StageResult("not_run", metrics=metrics)
     return StageResult("passed", {"native_root": paths}, metrics=metrics)
+
+
+def build_native_views(ctx: StageContext) -> StageResult:
+    layout = RunLayout(ctx.root)
+    source = layout.members("native_set")
+    if set(source.iterdir()) != {ctx.root / name for name in ctx.inputs["native_root"].files}:
+        raise ValueError("Native selection changed")
+
+    views = {confined(ctx.root, Path(name)): payload
+             for name, payload in render_native_views(source).items()}
+    folders = {"p3_root": layout.members("p3_set"), "task_views_root": layout.members("t_set")}
+    existing = {path for folder in folders.values() if folder.exists() for path in folder.iterdir()}
+    if existing and (not ctx.recovering or not ctx.previous.get("attempt")
+                     or existing - views.keys()
+                     or any(json.loads(path.read_text("utf-8")) != views[path] for path in existing)):
+        raise ValueError("Unexpected native view output")
+    if not views:
+        return StageResult("not_run")
+
+    ctx.checkpoint({"attempt": 1})
+    for path, payload in views.items():
+        if path not in existing:
+            write_json_atomic(path, payload)
+    outputs = {key: tuple(p for p in views if p.parent == folder)
+               for key, folder in folders.items()}
+    return StageResult("passed", outputs, metrics={"runs": len(outputs["task_views_root"])})
 
 
 def build_samples(ctx: StageContext) -> StageResult:

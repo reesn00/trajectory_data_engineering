@@ -52,6 +52,10 @@ class Judge(Model):
     llm_profile: Literal["default", "judge"]
 
 
+class NativeAudit(Strict):
+    use_judge: bool = False
+
+
 class Scout(Judge):
     out: str = "${run.root}/scout"
 
@@ -128,9 +132,27 @@ DELIVERY_SPECS = (
 )
 SPECS = DELIVERY_SPECS + (
     StageSpec(SYNTH, "build_native", Strict, P1, {"native_root": "native_set"},
-              REVIEW, "CREATE", "REUSE", handler=BUILD + "build_native"),
-    StageSpec("evaluation", "native_audit", Strict, P1 | {"native_root": "native_set"},
-              {"report": "native_report"}, REVIEW + ("build_native",), "CREATE", "RECONCILE",
-              handler=EVAL + "native_audit"),
+              REVIEW, "CREATE", "REUSE", version="2", handler=BUILD + "build_native"),
+    StageSpec("evaluation", "native_audit", NativeAudit, P1 | {"native_root": "native_set"},
+              {"report": "native_report", "events": "event_audit", "trajectories": "trajectory_audit"},
+              REVIEW + ("build_native",), "CREATE", "RECONCILE",
+              version="2", handler=EVAL + "native_audit"),
+    StageSpec(SYNTH, "build_native_views", Strict, {"native_root": "native_set"}, P3 | T,
+              ("build_native",), "CREATE", "CHECKPOINT", version="2", handler=BUILD + "build_native_views"),
+    StageSpec("evaluation", "native_scout", Judge, {"native_root": "native_set"} | T,
+              SCOUT | {"candidates": "candidates", "stats": "scout_stats"},
+              ("build_native_views", "native_audit"), "CREATE", "RECONCILE", version="2", handler=EVAL + "native_scout"),
 ) + MAINTENANCE + GOLDEN
 REGISTRY = {(spec.plugin, spec.stage): spec for spec in SPECS}
+NATIVE_SCOUT_DELIVERY_SPECS = tuple(REGISTRY[key] for key in (
+    ("task_generation", "sample"),
+    ("task_execution", "preflight"),
+    ("task_execution", "run"),
+    ("guardrail_flow", "archives_gate"),
+    ("guardrail_flow", "evidence_review"),
+    (SYNTH, "build_native"),
+    ("validation", "p1_report"),
+    (SYNTH, "build_native_views"),
+    ("evaluation", "native_audit"),
+    ("evaluation", "native_scout"),
+))

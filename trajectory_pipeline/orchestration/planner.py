@@ -76,6 +76,8 @@ def plan(config: Config) -> Plan:
             params = spec.params_schema.model_validate(params).model_dump()
         except ValidationError as exc:
             raise ValueError(f"{row.id}: 参数名、类型或范围错误") from exc
+        if spec.params_schema is golden_specs.ScoutUpload and params["purpose"] is None:
+            params.pop("purpose")
         if spec.stage == "run" and params.get("workers") == 1:
             params.pop("workers")
         if spec.stage == "run" and params.get("hermes_usd_per_million") is None:
@@ -128,7 +130,8 @@ def plan(config: Config) -> Plan:
         if not native and "build_native" in producers:
             raise ValueError("build_native 需要 Hermes 采集")
     if "native_audit" in producers:
-        return Plan(run.batch_id, layout, tuple(steps.values()), "native_delivery")
+        scope = "native_scout_delivery" if "native_scout" in producers else "native_delivery"
+        return Plan(run.batch_id, layout, tuple(steps.values()), scope)
     delivery = "scout_run" in producers
     if delivery and any(s.stage not in producers or not steps[producers[s.stage]].enabled
                         for s in DELIVERY_SPECS):

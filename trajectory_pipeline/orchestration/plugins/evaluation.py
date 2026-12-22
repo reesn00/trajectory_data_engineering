@@ -1,30 +1,44 @@
 """Batch scoring, Scout classification and deterministic trajectory aggregation."""
 import json
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from trajectory_pipeline.evaluation import judge_backend, service
 from trajectory_pipeline.evaluation.scout import aggregate, io, policy
+from trajectory_pipeline.evaluation.scout import native as hermes_scout
 from trajectory_pipeline.judgement_causes import CAUSE_LLM, CAUSE_NO_CLIENT
 from trajectory_pipeline.synthesis import selected_paths
 
 from ..contracts import Finding, StageContext, StageResult
 from ..layout import RunLayout, confined
 from ..ledger import save
+from ..transaction import checked
 
 
 def native_audit(ctx: StageContext) -> StageResult:
     from trajectory_pipeline.assembler.native import export_native
-    from trajectory_pipeline.evaluation.trajectory_eval import acceptance, inputs
+    from trajectory_pipeline.assembler.native_views import task_views
+    from trajectory_pipeline.evaluation.golden.signatures import is_human_signature
+    from trajectory_pipeline.evaluation.trajectory_eval import acceptance, gold, inputs
     from trajectory_pipeline.evaluation.trajectory_eval.native import evaluate_paths
 
+    use_judge = ctx.params.get("use_judge")
+    if use_judge and ctx.previous.get("attempt"):
+        return _pending(ctx, "native_audit")
+    layout = RunLayout(ctx.root)
+    path = layout.members("native_report")
+    event_path = layout.members("event_audit")
+    trajectory_path = layout.members("trajectory_audit")
+    if any(p.exists() for p in (path, event_path, trajectory_path)):
+        raise ValueError("Unregistered native audit")
     sources = selected_paths(ctx.root)
     archive = ctx.inputs["p1_root"]
     native = ctx.inputs["native_root"]
     if set(sources) != {ctx.root / f for f in archive.files}:
         raise ValueError("P1 selection changed")
-    folder = RunLayout(ctx.root).members("native_set")
+    folder = layout.members("native_set")
     with TemporaryDirectory() as tmp:
         expected, metrics = export_native(sources, Path(tmp))
         files = {folder / p.name for p in expected}
@@ -33,10 +47,48 @@ def native_audit(ctx: StageContext) -> StageResult:
                 or any(p.read_bytes() != (folder / p.name).read_bytes() for p in expected)):
             return StageResult("failed", findings=(Finding("invalid_output", "FATAL"),))
 
+    event_checks, projection_checks = [], []
+    for view in task_views(folder):
+        meta = view["meta"]
+        provenance = meta["action_provenance"]
+        target_ids = [uid for uid, node in meta["nodes"].items() if node["role"] == "target"]
+        event_checks.append(meta["event_manifest"])
+        projection_checks.append(dict(
+            trajectory_id=view["trajectory_id"], target_ids=target_ids,
+            actors=dict(Counter(item["actor"] for item in provenance)), **meta["coverage"],
+        ))
     quality = json.loads((folder / "quality.json").read_text("utf-8"))
     rows = quality["nodes"]
-    records = inputs.load_records(folder / "records.jsonl").records if rows else []
-    report = evaluate_paths(sources, records=records)
+    eligible = {row["trajectory_id"] for row in rows
+                if row.get("dataset") == "training" and row["role"] == "target"}
+    for check in projection_checks:
+        units = [uid for uid in check["target_ids"] if uid in eligible]
+        check.update(scoring_units=units, scoring_status="eligible" if units else "no_eligible_target")
+    records = inputs.load_records(folder / "nodes.jsonl").records if rows else []
+    calibration = None
+    if use_judge:
+        reference = ctx.inputs.get("gold")
+        if reference is None:
+            pending = confined(ctx.root, Path("orchestration/native_audit_gold_pending.json"))
+            save(pending, {"batch_id": ctx.batch_id, "expected": "inbox/gold.json"})
+            return StageResult("paused", findings=(Finding("missing_input", "INFO"),), pending=pending)
+        raw = checked(reference.path)
+        if sha256(raw).hexdigest() != reference.fingerprint:
+            raise ValueError("Native calibration input changed")
+        labels = gold.parse_gold(json.loads(raw))
+        if (not labels.valid or labels.split != "calibration"
+                or len(labels.usable_rows()) != len(labels.rows)
+                or any(row.source_kind != "human" or not is_human_signature(row.signed_by)
+                       for row in labels.rows)):
+            raise ValueError("Expected valid human calibration data")
+        with judge_backend.required_judge() as client:
+            ctx.checkpoint({"attempt": 1})
+            report = evaluate_paths(sources, records=records, gold=labels, llm_client=client)
+            calibration = {"gold_fingerprint": reference.fingerprint,
+                           "gold_version": labels.gold_version, "judge_model": client.cfg.model,
+                           "evaluation_fingerprint": report.input_fingerprint}
+    else:
+        report = evaluate_paths(sources, records=records)
     summary = acceptance.summarize(acceptance.collection_summary(ctx.root), report, records)
     statuses = Counter(t.status for t in report.trajectories)
     review = []
@@ -46,10 +98,7 @@ def native_audit(ctx: StageContext) -> StageResult:
             review.append(dict(row, status=result.status))
             if not row["rejection"]:
                 sampled.add(row["role"])
-    path = RunLayout(ctx.root).members("native_report")
-    if path.exists():
-        raise ValueError("Unregistered native audit")
-    save(path, {
+    audit = {
         "batch_id": ctx.batch_id, "p1_fingerprint": archive.fingerprint,
         "native_fingerprint": native.fingerprint, "metrics": metrics,
         "statuses": dict(statuses), "review": review,
@@ -57,11 +106,28 @@ def native_audit(ctx: StageContext) -> StageResult:
         "native": report.model_metrics["native"],
         "trajectories": [t.to_json() for t in report.trajectories],
         "release_decision": report.release.to_json(),
-    })
-    failed = report.release.decision == "pause" or bool(metrics["rejected"])
+    }
+    if calibration is not None:
+        audit["calibration_input"] = calibration
+    vetoes = (acceptance.reviewable_d5_vetoes(audit)
+              if ctx.params.get("allow_quality_veto_for_review") else ())
+    if vetoes:
+        audit["reviewable_d5_vetoes"] = list(vetoes)
+    if calibration is not None and sha256(checked(reference.path)).hexdigest() != reference.fingerprint:
+        raise ValueError("Native calibration input changed during evaluation")
+    save(event_path, dict(batch_id=ctx.batch_id, p1_fingerprint=archive.fingerprint, runs=event_checks))
+    save(trajectory_path, dict(batch_id=ctx.batch_id, native_fingerprint=native.fingerprint,
+                               runs=projection_checks))
+    save(path, audit)
+    failed = (bool(metrics["rejected"]) or (report.release.decision == "pause" and not vetoes)
+              or (use_judge and summary["execution_acceptance"] != "passed"))
     undetermined = max(statuses["partial"], int(report.release.decision == "insufficient"))
-    return StageResult("failed" if failed else "passed", {"report": (path,)},
-                       metrics=dict(checked=len(rows), undetermined=undetermined, **metrics))
+    findings = (Finding("quality_veto_for_review", "DEGRADED"),) if vetoes else ()
+    if vetoes:
+        metrics["quality_vetoes"] = len(vetoes)
+    outputs = {"report": (path,), "events": (event_path,), "trajectories": (trajectory_path,)}
+    return StageResult("failed" if failed else "passed", outputs,
+                       findings=findings, metrics=dict(checked=len(rows), undetermined=undetermined, **metrics))
 
 
 def _pending(ctx, stage):
@@ -70,6 +136,43 @@ def _pending(ctx, stage):
     save(path, {"batch_id": ctx.batch_id, "stage": stage,
                 "inputs": {k: ref.fingerprint for k, ref in ctx.inputs.items()}})
     return StageResult("paused", pending=path)
+
+
+def native_scout(ctx: StageContext) -> StageResult:
+    if ctx.previous.get("attempt"):
+        return _pending(ctx, "native_scout")
+    layout = RunLayout(ctx.root)
+    folder = layout.members("scout_dir")
+    if folder.exists():
+        raise ValueError("Unregistered Scout output")
+    source = ctx.inputs["native_root"]
+    if set(source.path.iterdir()) != {ctx.root / name for name in source.files}:
+        raise ValueError("Native selection changed")
+    targets = hermes_scout.select_targets(
+        source.path, [confined(ctx.root, Path(name)) for name in ctx.inputs["task_views_root"].files],
+    )
+    if not targets:
+        return StageResult("not_run")
+    with TemporaryDirectory(dir=layout.ledger.parent) as tmp:
+        staged = Path(tmp) / "scout"
+        with judge_backend.required_judge() as client:
+            ctx.checkpoint({"attempt": 1})
+            meta = hermes_scout.write_native_scout(targets, staged, llm_client=client)
+            quota = bool(getattr(getattr(client, "breaker", None), "quota_exhausted", False))
+        staged.rename(folder)
+    outputs = {
+        "scout_dir": tuple(folder / name for name in hermes_scout.BUCKET_ARTIFACTS),
+        "candidates": (layout.members("candidates"),),
+        "stats": (layout.members("scout_stats"),),
+    }
+    metrics = dict(meta["counters"], units=len(targets))
+    if not meta["judgement_trustworthy"]:
+        code = "untrusted"
+        if meta["llm_circuit_open"]:
+            code = "quota_exhausted" if quota else "circuit_open"
+        return StageResult("failed", outputs, (Finding(code, "FATAL"),), metrics)
+    findings = (Finding("incomplete", "DEGRADED"),) if metrics["quarantine"] else ()
+    return StageResult("passed", outputs, findings, metrics)
 
 
 def scorers(ctx: StageContext, *, cache=None) -> StageResult:

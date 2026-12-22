@@ -55,6 +55,22 @@ def test_usage_preserves_unknown_cost():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("node", "tool"), [("player", "player_step"), ("aggregator", "read_aggregator")])
+async def test_worker_uses_scoped_identity_and_keeps_supported_tool(worker, monkeypatch, node, tool):
+    async def spawn(*args, cwd, env, **kwargs):
+        home = Path(env["HERMES_HOME"])
+        assert home == Path(cwd)
+        assert (home / "SOUL.md").read_text("utf-8").startswith("你是智能助手。")
+        plugin = (home / "plugins/p1reader/plugin.yaml").read_text(encoding="utf-8")
+        assert f"provides_tools: [{tool}]" in plugin
+        (home / "result.json").write_text(json.dumps({"ready": node}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, communicate=AsyncMock())
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    assert await worker._execute({"node": node, "probe": True}) == {"ready": node}
+
+
+@pytest.mark.asyncio
 async def test_completed_trace_binds_dispatched_url(worker, monkeypatch):
     dispatched = {}
 

@@ -52,7 +52,7 @@ async def _contract(source, params):
                 raise ValueError("轨迹来源必须位于本批目录")
         bundle = inputs.load_views(storage.views_dir(source), source, verify=True)
     elif params["format"] == "native":
-        bundle = inputs.load_records(safe_path(source, "native/records.jsonl"))
+        bundle = inputs.load_records(safe_path(source, "native/nodes.jsonl"))
     else:
         bundle = inputs.load_records(source / "records.jsonl")
     invalid = 0

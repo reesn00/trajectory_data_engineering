@@ -9,6 +9,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from trajectory_pipeline.executor.task_events import WorkerEvents
 from trajectory_pipeline.executor.hermes_checkpoint import (
     NodeCheckpoint,
     assistant_message,
@@ -27,6 +28,7 @@ _PROBE = """JSON.stringify({
 
 def _run(job):
     uid = job.get("trajectory_id") or uuid4().hex
+    events = WorkerEvents(Path(job["event_path"]), uid) if job.get("event_path") else None
     prompts = []
     usage = []
     calls = []
@@ -37,17 +39,21 @@ def _run(job):
         from trajectory_pipeline.executor.hermes_player import PLAYER_TOOL, PlayerSession
 
         player = PlayerSession(job, uid)
+        player.events = events
+
+    def invoke(name, args, fn, *values):
+        return events.invoke(name, args, fn, *values) if events else fn(*values)
 
     def read(args, **kwargs):
         # 同轮多个工具可能由 Hermes 并发派发，单次读取额度不可重复领取。
         if (progress.failed or args or kwargs.get("task_id") != uid
                 or not read_once.acquire(blocking=False)):
             raise ValueError("仅允许读取指定聚合页一次")
-        nav = json.loads(browser.browser_navigate(job["url"], uid))
+        nav = json.loads(invoke("navigate", {"url": job["url"]}, browser.browser_navigate, job["url"], uid))
         if not nav.get("success") or urlsplit(nav["url"]).hostname not in job["hosts"]:
             raise RuntimeError("聚合页导航失败")
         tab = browser.client.get_session(uid)["tab_id"]
-        data = json.loads(browser.browser_console(_PROBE, uid))
+        data = json.loads(invoke("console", {"probe": "external_links"}, browser.browser_console, _PROBE, uid))
         if not tab or tab != browser.client.get_session(uid)["tab_id"]:
             raise RuntimeError("取证时标签页发生变化")
         page = data["result"]
@@ -61,6 +67,8 @@ def _run(job):
     def before_request(**kw):
         if player:
             player.stats.setdefault("request_tool_counts", []).append(kw["tool_count"])
+        if events:
+            events.request_id = kw["api_request_id"]
         prompts.append(kw["system_prompt"])
         if len(prompts) == 1:
             progress.trace["messages"].extend([
@@ -85,6 +93,8 @@ def _run(job):
     def before_tool(tool_name, args, **kw):
         if progress.failed:
             return {"action": "block", "message": "轨迹记录失败"}
+        if events:
+            events.request(kw.get("tool_call_id"), tool_name, args)
         progress.save("tool_requested", pending_call=kw.get("tool_call_id"))
         if player:
             if tool_name != PLAYER_TOOL["name"] or player.closed:
@@ -97,6 +107,8 @@ def _run(job):
         if player and player.closed:
             # Hermes 每轮从 agent.tools 组装请求。替换列表以保留归档和检查点的初始工具定义。
             agent.tools = []
+        if events:
+            events.reply(kw["tool_call_id"], kw["status"], kw["result"])
         calls.append((kw["tool_call_id"], kw["status"]))
         progress.save("tool_result", {"role": "tool", "tool_call_id": kw["tool_call_id"],
                                       "content": kw["result"]}, pending_call=None)
@@ -104,6 +116,8 @@ def _run(job):
     def handle(args, **kw):
         if progress.failed:
             raise RuntimeError("Hermes checkpoint failed")
+        if events:
+            events.enter()
         return player.handle(args, **kw) if player else read(args, **kw)
 
     def register(ctx):
@@ -130,7 +144,7 @@ def _run(job):
         api_key=os.environ["TRAJECTORY_LLM_API_KEY"],
         enabled_toolsets=["p1reader"], max_iterations=job.get("steps", 2) + 1,
         run_budget_seconds=job.get("seconds", 90),
-        skip_context_files=True, skip_memory=True, skip_background_review=True,
+        skip_context_files=True, load_soul_identity=True, skip_memory=True, skip_background_review=True,
         quiet_mode=True,
     )
     if [t["function"]["name"] for t in agent.tools] != [PLAYER_TOOL["name"] if player else _TOOL]:
@@ -198,7 +212,7 @@ def _run(job):
         )
     finally:
         browser.cleanup_task(uid)
-    if (progress.failed or result.get("error") or result.get("interrupted") or not prompts
+    if (progress.failed or (events and (events.failed or events.pending)) or result.get("error") or result.get("interrupted") or not prompts
             or not prompts[0] or len(set(prompts)) != 1 or len(usage) != len(prompts)):
         raise RuntimeError("模型请求失败或 system 采集不完整")
     messages = [{"role": "system", "content": prompts[0]}]

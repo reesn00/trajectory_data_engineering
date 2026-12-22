@@ -57,15 +57,26 @@ def _observation(step):
     }
 
 
-def _site(record, ctx, match, llm_client):
+def _site_view(record, ctx):
     outcome, = ctx["outcomes"]
     evidence = ctx["evidence"]
     final = dict(evidence["final"], media_sample_first=evidence["first"],
                  media_sample_second=evidence["second"])
-    view = {"title": record.title, "outcome": outcome, "observations": [evidence["initial"], final]}
-    items = {dim: states.item_of_verdict(dim, scorer(view)) for dim, scorer in (
+    return {"title": record.title, "outcome": outcome, "observations": [evidence["initial"], final]}
+
+
+def _site_verdicts(view):
+    return {dim: scorer(view) for dim, scorer in (
         ("D-4", bridge.score_d4), ("D-5", bridge.score_d5), ("D-6", bridge.score_d6),
     )}
+
+
+def _site(record, ctx, match, llm_client):
+    view = _site_view(record, ctx)
+    outcome = view["outcome"]
+    final = view["observations"][-1]
+    items = {dim: states.item_of_verdict(dim, verdict)
+             for dim, verdict in _site_verdicts(view).items()}
     if match.usable:
         label = match.row
         case = D10Case(
@@ -83,6 +94,27 @@ def _site(record, ctx, match, llm_client):
         trajectory_branch=outcome["branch"], track_a=items, gold_state=match.state,
         gold_id=match.row.gold_id if match.usable else "",
     )
+
+
+def _node_sample(record):
+    steps = parse.steps_of(record.messages)
+    observations = tuple(_observation(step) for step in steps)
+    sample = bridge._trajectory_sample(record, steps, record.surface, native_observations=observations)
+    return steps, observations, sample
+
+
+def scout_verdicts(record: TrajectoryRecord, *, llm_client: Any,
+                   judge_d2: bool = True) -> dict[str, Any]:
+    """Apply the four Scout scorers to one admitted Hermes target."""
+    ctx = record.meta["execution"]
+    if ctx["role"] != "target" or rejection(record.to_json()):
+        raise ValueError("Expected an admitted Hermes target")
+    verdicts = {}
+    if judge_d2:
+        _, _, sample = _node_sample(record)
+        verdicts["D-2"] = bridge.score_d2(sample, llm_client=llm_client)
+    verdicts.update(_site_verdicts(_site_view(record, ctx)))
+    return verdicts
 
 
 def _reference(gold, task_id, ctx, trajectory_id):
@@ -114,9 +146,7 @@ def score_node(record: TrajectoryRecord, *, findings: tuple, gold: goldmod.GoldS
                           for dim in bridge.SAMPLE_DIMENSIONS},
         )
     ctx = record.meta["execution"]
-    steps = parse.steps_of(record.messages)
-    observations = tuple(_observation(step) for step in steps)
-    sample = bridge._trajectory_sample(record, steps, record.surface, native_observations=observations)
+    steps, observations, sample = _node_sample(record)
     d3 = bridge.score_d3({"observations": observations, "outcome": {"site_url": ctx["url"]}},
                          llm_client=llm_client)
     items = {

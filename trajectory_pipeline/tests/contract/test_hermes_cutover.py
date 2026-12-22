@@ -1,4 +1,6 @@
+import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -9,6 +11,7 @@ from trajectory_pipeline.executor.branches import RunLedger
 from trajectory_pipeline.executor.hermes_runtime import HermesRuntime
 from trajectory_pipeline.executor.orchestrator import Orchestrator, RunRecord
 from trajectory_pipeline.executor.steps.search import Candidate
+from trajectory_pipeline.executor.task_events import WorkerEvents, action
 from trajectory_pipeline.orchestration import config, layout, planner, runner
 from trajectory_pipeline.perception.base import Decision, Observation, Q
 from trajectory_pipeline.tests.contract.flow_fixtures import approve, read
@@ -49,17 +52,31 @@ def runtime(tmp_path, monkeypatch):
                 call["type"] = "function"
         trace.update(trajectory_id=job["trajectory_id"], task_id=job["task_id"], title=job["title"],
                      tool_surface="hermes-player-1",
-                     tools=[{"type": "function", "function": {"name": "player_step"}}])
+                     tools=[{"type": "function", "function": {"name": "player_step",
+                             "parameters": {"properties": {"action": {"type": "string"}}}}}])
+        trace["messages"][0]["content"] += "\n\n" + job["env_block"]
+        events = WorkerEvents(Path(job["event_path"]), job["trajectory_id"])
+        for msg, reply in zip(trace["messages"][2:-1:2], trace["messages"][3::2], strict=True):
+            call, = msg["tool_calls"]
+            events.request(call["id"], "player_step", json.loads(call["function"]["arguments"]))
+            events.enter()
+            if call["id"] == "inspect":
+                events.invoke("navigate", {"url": URL}, lambda: {"success": True})
+            else:
+                for key in ("first", "second"):
+                    events.invoke("sample", {}, lambda: {"result": {"sample": trace["evidence"][key]}})
+            events.reply(call["id"], "ok", reply["content"])
         return trace
 
     async def visit(self, task_id, title, **kwargs):
         assert self._agent is None and self._hermes_target.allowed_hosts == {"video.test"}
         ledger = RunLedger(task_id=task_id)
         record = RunRecord(task_id, title, title, URL, driver="camofox", ledger=ledger,
-                           executor_mode="agent", user_prompt=kwargs["user_prompt"],
+                           executor_mode="agent", user_prompt=kwargs["user_prompt"], provenance=kwargs["provenance"],
                            run_config={"max_candidates": 1, "target_runtime": "hermes", "hermes_target_hosts": ["video.test"]})
         record.search_obs = Observation(URL, title, title)
-        record.steps.settle(record.steps.act(goto(URL)), record.search_obs)
+        with action("search", {"url": URL}):
+            record.steps.settle(record.steps.act(goto(URL)), record.search_obs)
         self._perceptor.decide = Mock(return_value=Decision(Q.PLAYER_OK, True, 1.0, "证据", "rule"))
         result = await self._visit_guarded(Candidate(URL, title, 1), ledger, record, title=title)
         assert result.success

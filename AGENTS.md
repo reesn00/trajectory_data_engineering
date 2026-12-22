@@ -32,3 +32,7 @@
 - 汇报简洁：**改了什么、为什么、如何验证**。
 - 发现文档与实际不符、代码隐患，主动指出但未经确认不擅改。
 - 涉及环境差异（Python 版本、OS、依赖版本）的坑，注释 + 汇报中都要提及。
+## 七、批次运行
+- 跑任务固定使用 agent 模式（Hermes）：批次配置从 `trajectory_pipeline/orchestration/configs/collect_delivery.yaml` 复制，`run` 阶段保留 `executor_mode: agent`、`driver: camofox`；不得再用 `scripted_delivery` 或任何 `executor_mode: scripted` 的旧配置作为跑任务模板。
+- agent 模式需要 `TRAJECTORY_HERMES_PYTHON`、`TRAJECTORY_HERMES_REPO`、`TRAJECTORY_HERMES_CAMOFOX_PLUGIN`，以及 `TRAJECTORY_HERMES_TARGET_HOSTS` 或 `params.hermes_target_hosts`；产物是 `native/` 与 `orchestration/native_audit.json`，不含 P2/P3/T/Scout，不适用 Label Studio 上传。
+- 只有用户明确要求脚本链路时才使用 `scripted_delivery`。

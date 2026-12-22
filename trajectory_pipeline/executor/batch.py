@@ -1,7 +1,7 @@
 """Batch execution with injected session, model and archive dependencies."""
 from __future__ import annotations
 
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -11,6 +11,7 @@ from .archive import CredentialLeak, P1Archive
 from .browser.page_driver import DriverSessionError
 from .orchestrator import RunRecord
 from .plan import LoadedPlan, PlannedTask
+from .task_events import TaskEvents
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class BatchTask:
     search_query: str | None = None
     persona_id: str | None = None
     run_id: str | None = None
+    trajectory_id: str | None = None
 
 
 def agent_budget(steps: int | None) -> AgentBudget:
@@ -176,8 +178,17 @@ async def execute_batch(
             if task.search_query is not None:
                 kwargs["search_query"] = task.search_query
             try:
-                rec = await orch.run(task.task_id, task.title, **kwargs)
+                events = (TaskEvents(archive.root, batch_id=batch_id, task_id=task.task_id,
+                                     run_id=task.run_id, trajectory_id=task.trajectory_id)
+                          if task.trajectory_id else None)
+                capture = (events.capture(task.user_prompt, task.title, dict(task.provenance))
+                           if events else nullcontext())
+                with capture:
+                    rec = await orch.run(task.task_id, task.title, **kwargs)
+                if events:
+                    rec.event_manifest = events.finish(rec.to_json())
             except Exception as exc:
+                rec = None
                 result.failed.append((key, _describe_failure(exc)))
                 why = "执行层故障" if isinstance(exc, DriverSessionError) else "这一条没跑成"
                 emit(f"[FAIL] {label}：{why}（{_describe_failure(exc)}）——这一条没跑成、不落盘，继续下一条")

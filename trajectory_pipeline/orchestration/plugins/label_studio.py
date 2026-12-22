@@ -1,4 +1,5 @@
 """Label Studio writes are journaled before sending. Resume only reads remote state."""
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from trajectory_pipeline.evaluation.calibration import evidence
@@ -9,6 +10,7 @@ from trajectory_pipeline.executor.archive import scan_credentials
 
 from ..ledger import digest, save
 from ..golden_io import frozen, lines
+from ..planner import Step
 
 
 def destination():
@@ -22,6 +24,22 @@ def destination():
 def require(value):
     if not value:
         raise ValueError("Unconfirmed remote operation")
+
+
+def scout_upload_plan(step: Step, data: Path, *, cfg: settings.LSSettings | None = None) -> scout.ExportPlan:
+    """Construct the candidate payload used by preview and upload."""
+    cfg = cfg or settings.load_settings()
+    purpose = step.params.get("purpose")
+    buckets = {
+        "manual_review": ("positive", "negative", "quarantine"),
+        "release_delivery": ("positive", "negative"),
+    }.get(purpose)
+    plan = scout.export_batch(data / "scout", settings=cfg, views_root=data,
+                              task_views_root=data, limit=step.params["limit"], buckets=buckets)
+    if not plan.tasks or plan.rejected or plan.skipped:
+        raise ValueError("Scout payload is empty or failed export validation")
+    require(len(plan.tasks) <= cfg.upload.dry_run_skip_threshold)
+    return plan
 
 
 def checkpoint(state, ledger, request):
@@ -136,8 +154,7 @@ def run(step, root, data, ledger, state, resume):
         ids = confirm(api, pid, expected)
     else:
         if step.spec.plugin == "evaluation":
-            plan = scout.export_batch(data / "scout", settings=cfg, views_root=data,
-                                      task_views_root=data, limit=p["limit"])
+            plan = scout_upload_plan(step, data, cfg=cfg)
         else:
             build = exporter.export_trajectory_rows if scope == "trajectory" else exporter.export_golden_rows
             plan = build(records, version_meta=dataset.version_meta(version, root=gold),

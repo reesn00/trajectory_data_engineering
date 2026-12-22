@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
+from trajectory_pipeline.executor import task_events
 from trajectory_pipeline.executor.hermes_access import search_entry
 from trajectory_pipeline.executor.hermes_pilot import reviewed_links
 from trajectory_pipeline.executor.hermes_player import RECOVERABLE_FAILURES, wrong_content
@@ -156,7 +157,13 @@ class HermesRoutes:
             entry, pending = self.season_pending[season]
             while pending:
                 item = pending.pop(0)
-                if _key(item.url) in seen or not self._available(item.url, counts):
+                duplicate = _key(item.url) in seen
+                accepted = not duplicate and self._available(item.url, counts)
+                task_events.record("guardrail", "season_admission", result={
+                    "season": season, "url": item.url, "accepted": accepted,
+                    "reason": "duplicate" if duplicate else "accepted" if accepted else "unavailable",
+                })
+                if not accepted:
                     continue
                 rank = max((c.rank for c in candidates), default=0) + 1
                 candidate = replace(item, origin="season_search", parent=entry["url"], rank=rank)
@@ -296,12 +303,17 @@ class HermesRoutes:
                     or not isinstance(report["why"], str) or not report["why"].strip()):
                 return
             choice = report["next_candidate"]
-            if type(choice) is not int or choice not in [o["id"] for o in options]:
-                return
         except (KeyError, IndexError, TypeError, ValueError):
             return
-        target = pending.get(choice)
-        if target is None or target not in self.queue[index + 1:] or not self._available(target.url, counts):
+        offered = type(choice) is int and choice in [o["id"] for o in options]
+        target = pending.get(choice) if offered else None
+        accepted = (target is not None and target in self.queue[index + 1:]
+                    and self._available(target.url, counts))
+        task_events.record("guardrail", "next_candidate", result={
+            "node_id": trace.get("trajectory_id"), "choice": choice, "options": options,
+            "accepted": accepted, "reason": "accepted" if accepted else "unavailable" if offered else "not_offered",
+        })
+        if not accepted:
             return
         self.queue.insert(index + 1, self.queue.pop(self.queue.index(target, index + 1)))
         route.update(strategy="agent", candidate_id=choice, next_url=target.url)

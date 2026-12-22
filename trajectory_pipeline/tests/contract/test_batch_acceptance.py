@@ -54,6 +54,13 @@ async def test_check_batch_before_and_after_delivery(collected, runtime, capsys)
     assert (await runner.execute(collected, resume=True))["decision"] == "insufficient"
     audit = read(collected.layout.members("native_report"))
     assert audit["acceptance"]["training"] == 2
+    journals = read(collected.layout.members("event_audit"))["runs"]
+    projections = read(collected.layout.members("trajectory_audit"))["runs"]
+    assert len(journals) == len(projections) == 2
+    for events, view in zip(journals, projections, strict=True):
+        assert events["trajectory_id"] == view["trajectory_id"]
+        assert events["count"] == view["events"] == view["covered_events"]
+        assert view["actors"]["hermes"] == 2
     capsys.readouterr()
     assert cli.main(["check-batch", "--root", str(root)]) == 0
     output = json.loads(capsys.readouterr().out)
@@ -67,7 +74,7 @@ async def test_check_batch_before_and_after_delivery(collected, runtime, capsys)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case,reason", [
     ("plan", "plan_changed"), ("partial", "incomplete_batch"), ("interrupted", "uncommitted_tasks"),
-    ("changed", "commit_mismatch"), ("missing", "commit_mismatch"),
+    ("changed", "commit_mismatch"), ("missing", "commit_mismatch"), ("events", "commit_mismatch"),
 ])
 async def test_partial_and_tampered_batches(collected, case, reason):
     root = collected.layout.root
@@ -82,6 +89,9 @@ async def test_partial_and_tampered_batches(collected, case, reason):
         data["planned"] += 1
     elif case == "interrupted":
         row["state"] = "started"
+    elif case == "events":
+        with (root / read(archive)["event_manifest"]["path"]).open("ab") as f:
+            f.write(b" ")
     elif case == "changed":
         with archive.open("a") as f:
             f.write(" ")

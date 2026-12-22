@@ -46,6 +46,7 @@ from trajectory_pipeline.executor.browser import access_surface
 from trajectory_pipeline.executor.dom import DEFAULT_MAX_CHARS, detect_block
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, FailClosed, intercept
 from trajectory_pipeline.executor.browser.page_driver import DriverError, DriverSessionError
+from trajectory_pipeline.executor import task_events
 from trajectory_pipeline.executor.hermes_pilot import visit_hermes, visit_player
 from trajectory_pipeline.executor.hermes_routes import HermesRoutes, same_search_page, select_entries
 from trajectory_pipeline.executor.hermes_runtime import HermesRuntime, _allowed
@@ -434,6 +435,7 @@ class RunRecord:
     #: 现在下沉为 RunRecord 字段(默认空串,writer 边界填入,读档人直接看),
     #: 与 ``executor_mode`` / ``batch_id`` 同款——不可省略的运行级审计项。
     run_id: str = ""
+    event_manifest: dict[str, Any] | None = None
     #: **本 run 所属的批次 id**（同 :attr:`run_id` 增补原因,2026-10-19）。
     #:
     #: ``T001`` / ``T002`` …来自 :class:`~.executor.task_generator.Plan`
@@ -665,6 +667,7 @@ class RunRecord:
             ))
         return {
             "schema_version": self.schema_version,
+            **({"event_manifest": self.event_manifest} if self.event_manifest else {}),
             "task_id": self.task_id,
             "title": self.title,
             "query": self.query,
@@ -1475,9 +1478,14 @@ class Orchestrator:
             )
 
         # ── 环节 0：搜索页 ──────────────────────────────────────────
-        step_search = record.steps.act(actions.goto(url))
+        navigation = (actions.Action(tool="goto", params={"url": url}, origin="infrastructure")
+                      if self._hermes_target else actions.goto(url))
+        step_search = record.steps.act(navigation)
         try:
-            await self._driver.goto(url)
+            with task_events.action("search", dict(query=query, url=url, query_origin=query_origin,
+                                                   engine=self._cfg.engine)) as receipt:
+                await self._driver.goto(url)
+                receipt["result"] = {"requested_url": url}
             # ── 指纹补读（2026-10-27）─────────────────────────────
             # 构造 record 时读到的 ``driver.fingerprint`` **可能是空的**：
             # camofox 面的指纹是**在第一次导航里第一次建页时才测的**
@@ -1495,9 +1503,9 @@ class Orchestrator:
             record.fingerprint = dict(
                 getattr(self._driver, "fingerprint", {}) or {}
             )
-            record.search_obs = await self._driver.observe(
-                max_chars=self._cfg.max_chars
-            )
+            with task_events.action("observe", {"url": url}) as receipt:
+                record.search_obs = await self._driver.observe(max_chars=self._cfg.max_chars)
+                receipt["result"] = _obs_json(record.search_obs)
         except DriverSessionError:
             # ⚠️ **执行层故障不许降级成 warning**（2026-11-11，all80 事故 P0-1）。
             #
@@ -1526,6 +1534,7 @@ class Orchestrator:
             log.warning("[%s] 搜索页采集失败：%s: %s",
                         task_id, type(exc).__name__, exc)
             record.warnings.append(f"搜索页采集失败: {type(exc).__name__}: {exc}")
+            task_events.record("decision", "stop", result={"reason": "search_failed"})
             record.elapsed_ms = int((time.monotonic() - started) * 1000)
             return self._seal(record)
         record.steps.settle(step_search, record.search_obs)
@@ -1553,8 +1562,10 @@ class Orchestrator:
             record.search_obs.page_title,
             record.search_obs.body_text,
         )
+        task_events.record("guardrail", "search_gate", result={"blocked": blocked, "url": record.search_obs.url})
         if blocked:
             record.search_blocked = blocked
+            task_events.record("decision", "stop", result={"reason": "search_blocked"})
             # Gatekeeper 统一账本（方案 12 阶段 G）：同一拦截事件的
             # 结构化记账，与 search_blocked / warnings **并存不替代**——
             # 那两处是冻结口径的现行字段，这里是 D-A3 的最小事件账本
@@ -1630,6 +1641,8 @@ class Orchestrator:
             stats=record.candidate_filter,
             titles=titles,
         )
+        task_events.record("decision", "extract_candidates", result={"candidates": record.candidates,
+                                                                    "filters": record.candidate_filter})
         entry_runtime = (self._hermes_pilot if self._cfg.discovery_path == "aggregator"
                          else self._hermes_target if self._cfg.discovery_path == "direct" else None)
         if direct:
@@ -1644,11 +1657,16 @@ class Orchestrator:
             if len(allowed) != len(record.candidates):
                 record.candidate_filter["hermes_out_of_scope"] = len(record.candidates) - len(allowed)
                 record.candidates = allowed
+        task_events.record("guardrail", "filter_candidates", result={
+            "allowed_hosts": sorted(entry_runtime.allowed_hosts) if entry_runtime else [],
+            "filters": record.candidate_filter, "accepted": record.candidates,
+        })
         log.info("[%s] 环节① 取回候选 %d 个（links=%d，过滤记账 %s）",
                  task_id, len(record.candidates),
                  len(record.search_obs.links), dict(record.candidate_filter))
         can_search = direct and seasons and self._cfg.season_search_limit > 0
         if not record.candidates and not can_search:
+            task_events.record("decision", "stop", result={"reason": "no_candidates"})
             log.warning("[%s] 搜索页未提取到候选，run 提前结束", task_id)
             record.warnings.append(
                 f"搜索页未提取到候选（links={len(record.search_obs.links)}, "
@@ -1717,6 +1735,9 @@ class Orchestrator:
         )
         try:
             record.candidates = await classify_task
+            task_events.record("decision", "select_candidates", result={
+                "source": record.candidate_source, "selected": record.candidates,
+            })
         finally:
             # 无论分类成功还是抛异常，两个补记任务都必须收口——悬空
             # 任务会在 ``_seal`` 之后继续改 ``record``。
@@ -1733,6 +1754,7 @@ class Orchestrator:
             # 位置在分类之后而不是里面：分类的各类分发路径都要过这道
             # 核（见 _drop_site_homepages 的位置说明）。
             _drop_site_homepages(record, ledger)
+            task_events.record("guardrail", "homepage_filter", result={"accepted": record.candidates})
             log.info("[%s] direct 首页核完成：%d 个候选进入环节②",
                      task_id, len(record.candidates))
         elif self._cfg.discovery_path != "direct" and record.candidates:
@@ -1750,6 +1772,7 @@ class Orchestrator:
         # 候选定稿之后，但反思的 payload 不含候选，数据依赖没有变化。
 
         if not record.candidates and not can_search:
+            task_events.record("decision", "stop", result={"reason": "no_candidates"})
             log.warning("[%s] 分类+过滤后无候选（原有 %d 个，来源 %s），"
                         "run 提前结束",
                         task_id, n_candidates, record.candidate_source)
@@ -1781,6 +1804,7 @@ class Orchestrator:
             index += 1
             if index >= len(queue):
                 if not can_search or not await self._extend_season_queue(record, ledger, routes, host_counts, missing):
+                    task_events.record("decision", "stop", result={"reason": "queue_exhausted", "missing": missing})
                     break
             candidate = queue[index]
             target_season = None
@@ -1793,11 +1817,16 @@ class Orchestrator:
                 and self._cfg.stop_after_success
                 and successes >= self._cfg.stop_after_success
             ):
+                task_events.record("decision", "stop", result={"reason": "success_limit", "count": successes})
                 break
             # 子候选（origin="site_search"）**不再触发**站内搜索：
             # 它们是站内搜索派发的深层页，再搜就是循环派发——
             # 「首页→搜索→结果页又含首页链接」的形态真会出现。
             alternatives = routes.options(index, host_counts, record.title) if routes else []
+            task_events.record("decision", "select_target", result={
+                "candidate": candidate, "alternatives": alternatives, "target_season": target_season,
+                "pending": queue[index + 1:], "host_counts": host_counts,
+            })
             result = await self._visit_guarded(
                 candidate, ledger, record,
                 **({"alternatives": alternatives} if alternatives else {}),
@@ -1820,6 +1849,14 @@ class Orchestrator:
                 routes.advance(index, result, alternatives, host_counts, confirmed_branch=branch)
                 routes.discover(result, record.title, host_counts, record.candidates,
                                 22 if self._cfg.agent_max_steps is None else self._cfg.agent_max_steps)
+            routing = (result.hermes_trace or {}).get("meta", {})
+            task_events.record("guardrail", "route_result", result={
+                "url": candidate.url, "landed_url": result.landed_url, "success": result.success,
+                "node_trace_id": (result.hermes_trace or {}).get("trajectory_id"),
+                "skipped_reason": result.skipped_reason, "notes": result.notes,
+                "recovery": routing.get("recovery"), "discovery": routing.get("discovery"),
+                "assessment": routing.get("playback_assessment"), "remaining": queue[index + 1:],
+            })
             if result.skipped_reason:
                 # 「跳过」不是一条结论：不进 visits / outcomes / 负样本池，
                 # 只记账。它已经导航过一次（要拿落地 host），所以不是零成本。
@@ -1854,6 +1891,7 @@ class Orchestrator:
                 delivery = record.to_json()["ledger"]["season_delivery"]
                 missing = delivery["missing"]
                 if not missing:
+                    task_events.record("decision", "stop", result={"reason": "season_targets_met"})
                     break
             log.info("[%s] 环节② %s → %s%s", task_id, candidate.url,
                      (outcome or {}).get("branch") or "无记账分支",
@@ -1920,6 +1958,7 @@ class Orchestrator:
         """
         events = list(getattr(self._driver, "recoveries", []) or [])
         if events:
+            task_events.record("observation", "driver_recoveries", result=events)
             detail = "；".join(
                 f"第{i + 1}次 {str(item.get('url') or '')}"
                 for i, item in enumerate(events[:5])
@@ -2136,9 +2175,16 @@ class Orchestrator:
         step = record.steps.act(actions.Action(tool="goto", params={"url": url}, origin="infrastructure"))
         try:
             async with asyncio.timeout(self._cfg.per_site_timeout_s):
-                await self._driver.goto(url)
-                obs = await self._driver.observe(max_chars=self._cfg.max_chars)
+                with task_events.action("season_search", dict(url=url, query=query, season=season)) as receipt:
+                    await self._driver.goto(url)
+                    receipt["result"] = {"requested_url": url}
+                with task_events.action("observe", {"url": url}) as receipt:
+                    obs = await self._driver.observe(max_chars=self._cfg.max_chars)
+                    receipt["result"] = _obs_json(obs)
                 verdict = intercept(obs)
+                task_events.record("guardrail", "season_gate", result={
+                    "verdict": verdict.value, "same_search_page": same_search_page(url, obs.url),
+                })
                 if verdict in BLOCK_VERDICTS or not same_search_page(url, obs.url):
                     record.steps.settle(step, obs)
                     entry["status"] = verdict.value if verdict in BLOCK_VERDICTS else "unexpected_search_page"
@@ -2171,6 +2217,9 @@ class Orchestrator:
         fresh = routes.season_candidates(
             candidates, record.title, season, counts, record.candidates, entry["filters"],
         )
+        task_events.record("guardrail", "season_candidates", result={
+            "candidates": candidates, "accepted": fresh, "filters": entry["filters"],
+        })
         if not fresh:
             entry["status"] = "empty"
             return True
@@ -2185,6 +2234,9 @@ class Orchestrator:
         entry["classification"] = view.candidate_source
         pending = [item for item in approved if item in fresh]
         entry["status"] = "pending" if pending else "filtered"
+        task_events.record("decision", "select_candidates", result={
+            "season": season, "source": entry["classification"], "selected": pending,
+        })
         routes.season_pending[season] = (entry, pending)
         return True
 
@@ -2205,7 +2257,9 @@ class Orchestrator:
         if not fields:
             return {}, f"{self._cfg.engine} 未登记结果标题选择器"
         try:
-            extracted = await self._driver.extract(fields)
+            with task_events.action("extract_titles", {"fields": fields}) as receipt:
+                extracted = await self._driver.extract(fields)
+                receipt["result"] = extracted
         except DriverSessionError:
             raise
         except Exception as exc:
@@ -2259,8 +2313,8 @@ class Orchestrator:
         undecided = 0
         classified_batches = 0
         for batch in batches:
-            decision = self._perceptor.decide(
-                Q.CLASSIFY_SEARCH_LINKS,
+            decision = task_events.decide(
+                self._perceptor, Q.CLASSIFY_SEARCH_LINKS,
                 _candidates_view(record.search_obs, batch),
             )
             if decision.answer is None:
@@ -2629,6 +2683,10 @@ class Orchestrator:
                 break
             ir = await self._intermediate_guarded(candidate, ledger, record)
             record.intermediates.append(ir)
+            task_events.record("guardrail", "referrals", result={
+                "url": candidate.url, "notes": ir.notes, "candidates": ir.candidates,
+                "referrals": [r.to_json() for r in ir.referrals],
+            })
             log.info(
                 "[%s] 中间页（%s）%s → 产出 %d 个候选%s",
                 record.task_id, ir.role, candidate.url, len(ir.candidates),
@@ -2650,6 +2708,9 @@ class Orchestrator:
                 f" 上限，截断（总量约束，非语义筛选）"
             )
         record.candidates = final
+        task_events.record("guardrail", "intermediate_filter", result={
+            "accepted": final, "budget_hit": budget_hit,
+        })
         log.info("[%s] 中间页遍历完成：最终候选 %d 个（host 去重后）",
                  record.task_id, len(final))
 

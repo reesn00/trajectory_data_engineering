@@ -496,6 +496,7 @@ class PlayerSession:
         self.deadline = job.get("deadline", time.monotonic() + job.get("seconds", 90)) - 8
         self.wait_remaining = float(job.get("wait_s", 180))
         self.checkpoint = None
+        self.events = None
         self.primary = None
         self.ad_media = {}
         self.lifecycle_key = None
@@ -513,11 +514,20 @@ class PlayerSession:
 
     def _event(self, state, **details):
         self.stats["events"].append(dict(step=self.steps, state=state, **details))
+        if self.events:
+            self.events.note(state, details)
         if self.checkpoint:
             self.checkpoint("player_" + state)
 
+    def _invoke(self, name, args, fn, *values):
+        if self.events:
+            return self.events.invoke(name, args, fn, *values)
+        return fn(*values)
+
     def _eval(self, expression):
-        result = _ok(self.browser.browser_console(expression, self.uid))
+        name = "sample" if expression == _SAMPLE else "page" if expression == _PAGE else "console"
+        args = {"probe": "links" if expression == _LINKS else "handoff"} if name == "console" else {}
+        result = _ok(self._invoke(name, args, self.browser.browser_console, expression, self.uid))
         if self.browser.client.get_session(self.uid)["tab_id"] != self.tab:
             raise ValueError("标签页发生变化")
         return result["result"]
@@ -725,7 +735,8 @@ class PlayerSession:
         self._event("player_reload", reason=INIT_FAILURES[phase])
         started = time.monotonic()
         try:
-            navigation = _ok(self.browser.browser_navigate(key[1], self.uid))
+            navigation = _ok(self._invoke("navigate", {"url": key[1], "recovery": True},
+                                          self.browser.browser_navigate, key[1], self.uid))
             if (navigation.get("url", key[1]) != key[1]
                     or self.browser.client.get_session(self.uid)["tab_id"] != self.tab):
                 raise ValueError("player_reload_redirected")
@@ -807,7 +818,7 @@ class PlayerSession:
         return "paused" if video.get("paused") and self.previous_media else ""
 
     def _snapshot(self):
-        return _ok(self.browser.browser_snapshot(self.uid))["snapshot"][:8000]
+        return _ok(self._invoke("snapshot", {}, self.browser.browser_snapshot, self.uid))["snapshot"][:8000]
 
     def _action_for(self, control):
         line, href = control
@@ -957,14 +968,15 @@ class PlayerSession:
         self.used.add((key, ref))
         self.submitted.add(identity)
         if action == "search":
-            _ok(self.browser.browser_type(ref, self.job["title"], self.uid))
+            _ok(self._invoke("type", {"ref": ref, "text": self.job["title"]},
+                             self.browser.browser_type, ref, self.job["title"], self.uid))
             if self._page()[0] != key:
                 raise ValueError("搜索页已变化")
             if time.monotonic() + PROBE_WAIT_S >= self.deadline:
                 raise ValueError("deadline_exhausted")
-            _ok(self.browser.browser_press("Enter", self.uid))
+            _ok(self._invoke("press", {"key": "Enter"}, self.browser.browser_press, "Enter", self.uid))
         else:
-            _ok(self.browser.browser_click(ref, self.uid))
+            _ok(self._invoke("click", {"ref": ref}, self.browser.browser_click, ref, self.uid))
 
     def _read_wait_state(self, key):
         for attempt in range(2):
@@ -1065,7 +1077,7 @@ class PlayerSession:
             self._event(reason, countdown=remaining, delay_s=delay, **sample)
             started = time.monotonic()
             try:
-                time.sleep(delay)
+                self._invoke("wait", {"seconds": delay}, time.sleep, delay)
                 page, snapshot = self._read_wait_state(key)
             finally:
                 elapsed = max(delay, time.monotonic() - started)
@@ -1079,7 +1091,7 @@ class PlayerSession:
 
     def _verify(self, key):
         first = self._eval(_SAMPLE)
-        time.sleep(PROBE_WAIT_S)
+        self._invoke("wait", {"seconds": PROBE_WAIT_S}, time.sleep, PROBE_WAIT_S)
         second = self._eval(_SAMPLE)
         if (any((s["document_id"], s["url"]) != key for s in (first, second))
                 or (self.media_key is None and first["sources"] != second["sources"])):
@@ -1171,7 +1183,8 @@ class PlayerSession:
         if self.last is None:
             if action != "inspect":
                 raise ValueError("必须先观察")
-            _ok(self.browser.browser_navigate(self.job["url"], self.uid))
+            _ok(self._invoke("navigate", {"url": self.job["url"]},
+                             self.browser.browser_navigate, self.job["url"], self.uid))
             self.tab = self.browser.client.get_session(self.uid)["tab_id"]
             if not self.tab:
                 raise ValueError("缺失标签")

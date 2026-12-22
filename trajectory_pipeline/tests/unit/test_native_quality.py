@@ -11,7 +11,7 @@ from trajectory_pipeline.native_traces import project_run
 from trajectory_pipeline.orchestration import golden, golden_specs
 from trajectory_pipeline.orchestration.plugins import golden_loop
 from trajectory_pipeline.tests.contract.test_stage_three import commit, make, root
-from trajectory_pipeline.tests.unit.test_native_traces import archive
+from trajectory_pipeline.tests.unit.test_native_traces import archive, journal
 from trajectory_pipeline.tests.unit.test_trajectory_eval import _gold_for_bridge
 
 
@@ -141,6 +141,7 @@ def test_native_workflow(run, tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     path = data / "t__a.json"
+    journal(path.parent, run)
     path.write_text(json.dumps(run), "utf-8")
     export_native([path], data / "native")
     step = SimpleNamespace(spec=SimpleNamespace(stage="trajectory_eval", effect="READ"),
@@ -158,6 +159,7 @@ def test_native_workflow(run, tmp_path):
 @pytest.mark.asyncio
 async def test_judge_bound_to_selected_data(root, run, reference, monkeypatch):
     path = root / "t__a.json"
+    journal(path.parent, run)
     path.write_text(json.dumps(run), "utf-8")
     export_native([path], root / "native")
     labels = _gold_for_bridge()

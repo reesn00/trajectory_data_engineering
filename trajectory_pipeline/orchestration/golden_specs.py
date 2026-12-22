@@ -104,6 +104,10 @@ class Bridge(Write):
     limit: int = Field(default=1, ge=1, le=100)
 
 
+class ScoutUpload(Bridge):
+    purpose: Literal["manual_review", "release_delivery"] | None = None
+
+
 def stages(plugin, schemas, effect="CREATE"):
     for stage, schema in schemas.items():
         yield StageSpec(plugin, stage, schema, effect=effect, resume_policy="RECONCILE",
@@ -124,7 +128,7 @@ SPECS = (
     *stages("evaluation", dict(trajectory_eval=Trajectories, batch_asserts=Frozen, snapshot=Frozen,
                                disagreement=Frozen, d10_readout=Frozen, d10_judge=Judge,
                                triggers=Frozen, sampling=Frozen, judge_pairs=Frozen)),
-    *stages("evaluation", dict(ls_upload=Bridge, ls_refresh=Bridge), "EXTERNAL_WRITE"),
+    *stages("evaluation", dict(ls_upload=ScoutUpload, ls_refresh=Bridge), "EXTERNAL_WRITE"),
     *stages("validation", dict(calibration_verify=Compare, calibration_gate=Compare,
                                golden_provenance=Frozen, golden_consistency=Workspace, golden_diff=Compare)),
 )

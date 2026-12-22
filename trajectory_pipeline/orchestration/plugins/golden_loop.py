@@ -101,7 +101,7 @@ def run(step, root, inbox, data):
 
         folder = data / "native" if p["format"] == "native" else data
         loaded = (inputs.load_views(data / "views", data) if p["format"] == "views"
-                  else inputs.load_records(folder / "records.jsonl"))
+                  else inputs.load_records(folder / ("nodes.jsonl" if p["format"] == "native" else "records.jsonl")))
         ids = [r["trajectory_id"] for r in loaded.records]
         if not ids or not all(ids) or len(ids) != len(set(ids)):
             raise ValueError("Duplicate or missing trajectories")
