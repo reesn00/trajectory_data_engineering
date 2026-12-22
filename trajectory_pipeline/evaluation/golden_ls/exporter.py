@@ -411,7 +411,7 @@ def render_trajectory_block(trajectory: Mapping[str, Any] | None, *, tid: str) -
         render_messages_text(trajectory.get("messages")),
         "",
         "── openai 视图（function-calling）──",
-        render_openai_text(trajectory.get("openai")),
+        render_openai_text(trajectory.get("openai"), meta=trajectory.get("meta")),
         "",
         "── meta 视图 ──",
         render_meta_text(trajectory.get("meta")),
@@ -449,7 +449,7 @@ def render_tools_text(tools: Any) -> str:
 
 
 def render_sft_block(sample: Mapping[str, Any] | None, *, tid: str) -> str:
-    """⑩ SFT 训练数据（**P3 视图，训练真正吃的那份**）。读不到就说读不到。
+    """⑩ P3 视图。带有编排器搜索过程的任务回放须与原生训练记录区分展示。
 
     ⚠️ **这是 ⑧ 之外的第二份视图，不是它的副本**：⑧ 读 T 视图（P1 的另一份
     渲染，给复核）；这里读 P3（P2 的另一份渲染，给训练）。per-Run 下两边
@@ -473,9 +473,11 @@ def render_sft_block(sample: Mapping[str, Any] | None, *, tid: str) -> str:
     meta = sample.get("meta")
     plain = sample.get("messages")
     declared = str(openai_map.get("sample_id") or "")
+    replay = isinstance(meta, Mapping) and "search_projection" in meta
 
     lines = [
-        "── 来源・P3 训练视图（原样渲染，不重排；这就是 SFT 训练吃的那份）──",
+        ("── P3 任务回放（训练样本见 native/training.jsonl）──" if replay else
+         "── 来源・P3 训练视图（原样渲染，不重排；这就是 SFT 训练吃的那份）──"),
         f"sample_id: {tid}",
         f"文件: views/{tid}_openai.json · views/{tid}_meta.json · "
         f"views/{tid}_messages.json",
@@ -493,8 +495,8 @@ def render_sft_block(sample: Mapping[str, Any] | None, *, tid: str) -> str:
         )
     lines.extend([
         "",
-        "── openai.messages（function-calling 训练形态）──",
-        render_openai_text(openai),
+        "── openai.messages（任务回放）──" if replay else "── openai.messages（function-calling 训练形态）──",
+        render_openai_text(openai, meta=meta),
         "",
         "── openai.tools（工具声明）──",
         render_tools_text(tools),

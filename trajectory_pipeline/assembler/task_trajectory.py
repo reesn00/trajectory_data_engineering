@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from trajectory_pipeline.common.task_events import RETRIEVAL, read_events
-from trajectory_pipeline.projection import ACTION_PREFIX, projection_problems, tool_declaration_problems
+from trajectory_pipeline.projection import ACTION_PREFIX, SEARCH_VIEW, projection_problems, tool_declaration_problems
 
 _SYSTEM = (
     "任务执行回放。controller_* 表示编排器执行的固定流程和护栏，perceptor_* 表示独立感知判定。"
@@ -74,6 +74,7 @@ def task_record(path: Path, run: dict) -> dict[str, Any]:
             linked[uid] = dict(role="uncommitted", index=None, url=entries[uid])
     return {
         "schema_version": "task-trajectory.v2" if retrieval else "task-trajectory.v1",
+        **({"view_version": SEARCH_VIEW} if retrieval else {}),
         "trajectory_id": start["trajectory_id"],
         "task_id": run["task_id"], "run_id": run["run_id"], "batch_id": run["batch_id"],
         "title": run["title"], "source_archive": path.name, "nodes": linked,

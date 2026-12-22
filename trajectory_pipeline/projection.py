@@ -35,6 +35,80 @@ from typing import Any, Mapping, Sequence
 #: ``task_view._render_action``）按它写，本模块按它读——改前缀就是改
 #: 两段的对齐口径。
 ACTION_PREFIX = "[动作] "
+SEARCH_VIEW = "task-view.v4"
+
+
+def retrieval_plain(messages: list[dict]) -> list[dict]:
+    """Render the same retrieval actions and receipts as plain conversation turns."""
+    result = []
+    for m in messages:
+        if m.get("tool_calls"):
+            fn = m["tool_calls"][0]["function"]
+            action = f"{ACTION_PREFIX}{fn['name']}({fn['arguments']})"
+            content = m.get("content")
+            result.append({"role": "assistant", "content": f"{content}\n{action}" if content else action})
+        elif m["role"] == "tool":
+            result.append({"role": "user", "content": m["content"]})
+        else:
+            result.append(m)
+    return result
+
+
+def search_projection_digest(session: dict, provenance: dict) -> str:
+    """Bind a standalone replay to its exchange, source references and restoration data."""
+    data = [session["session_id"], session["status"], session["messages"], session["tools"],
+            session["inputs"], {k: v for k, v in provenance.items() if k != "digest"}]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True,
+                                     allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def restore_search_session(session: dict, provenance: dict) -> dict:
+    """Recover original Hermes inputs from one task-view.v4 session."""
+    if search_projection_digest(session, provenance) != provenance["digest"]:
+        raise ValueError("Search projection changed")
+    if suffix := provenance.get("system_suffix"):
+        system, *tail = session["messages"]
+        if system["role"] != "system" or not system["content"].endswith(suffix):
+            raise ValueError("Synthesis environment changed")
+        original = dict(system, content=system["content"].removesuffix(suffix))
+        session = dict(session, messages=[original, *tail])
+    calls = provenance["calls"]
+    names = {c["name"] for c in calls.values()}
+    tools = [t for t in session["tools"] if t["function"]["name"] not in names]
+    if "removed_tool" in provenance:
+        tools.insert(*provenance["removed_tool"])
+    if not calls:
+        return dict(session, tools=tools)
+    start = provenance["message_index"]
+    end = start + 2 * len(calls)
+    messages = session["messages"]
+    replay = messages[start:end]
+    ids = set()
+    for action, reply in zip(replay[::2], replay[1::2], strict=True):
+        call, = action["tool_calls"]
+        cid = call["id"]
+        if (not cid or cid in ids or calls[cid]["name"] != call["function"]["name"]
+                or action["role"] != "assistant" or reply["role"] != "tool"
+                or reply["tool_call_id"] != cid):
+            raise ValueError("Unpaired search projection")
+        ids.add(cid)
+    if (ids != set(calls) or tool_declaration_problems(session["tools"], replay)
+            or any(c["id"] in ids for m in messages[:start] + messages[end:]
+                   for c in m.get("tool_calls") or [])):
+        raise ValueError("Invalid search projection")
+    original = provenance["original_messages"]
+    if (original[0]["tool_calls"][0]["id"] != provenance["original_call_id"]
+            or original[0]["tool_calls"][0]["function"]["name"] != "get_search_results"):
+        raise ValueError("Invalid search replacement")
+    receipt = json.loads(replay[-1]["content"])
+    delivered = json.loads(original[1]["content"])
+    if "filter_candidates" in names:
+        receipt.pop("counts")
+    elif "search" in names:
+        receipt = {key: receipt[key] for key in delivered}
+    if receipt != delivered:
+        raise ValueError("Projected delivery differs from Hermes receipt")
+    return dict(session, tools=tools, messages=messages[:start] + original + messages[end:])
 
 
 def _plain_think(content: str) -> str:
@@ -312,6 +386,10 @@ def tool_declaration_problems(
 
 __all__ = [
     "ACTION_PREFIX",
+    "SEARCH_VIEW",
+    "retrieval_plain",
+    "restore_search_session",
+    "search_projection_digest",
     "projection_problems",
     "tool_declaration_problems",
 ]

@@ -40,7 +40,7 @@ def native_audit(ctx: StageContext) -> StageResult:
         raise ValueError("P1 selection changed")
     folder = layout.members("native_set")
     with TemporaryDirectory() as tmp:
-        expected, metrics = export_native(sources, Path(tmp))
+        expected, metrics = export_native(sources, Path(tmp), audit_reference=folder)
         files = {folder / p.name for p in expected}
         if (not files or files != {ctx.root / f for f in native.files}
                 or files != set(folder.iterdir())

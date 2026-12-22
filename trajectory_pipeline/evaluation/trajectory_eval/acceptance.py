@@ -265,7 +265,7 @@ def inspect_batch(root: Path) -> dict[str, Any]:
         return failure
     folder = root / "native"
     with TemporaryDirectory() as tmp:
-        files, metrics = export_native(paths, Path(tmp))
+        files, metrics = export_native(paths, Path(tmp), audit_reference=folder)
         if not files or metrics["runs"] != len(paths):
             problems.append("missing_native_traces")
             return failure

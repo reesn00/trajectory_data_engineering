@@ -54,7 +54,10 @@ from trajectory_pipeline.evaluation.scout.types import (
 )
 from trajectory_pipeline.judgement_causes import llm_unanswered as _llm_unanswered
 from trajectory_pipeline.projection import (
+    SEARCH_VIEW,
     projection_problems,
+    restore_search_session,
+    retrieval_plain,
     session_steps,
     tool_declaration_problems,
 )
@@ -373,7 +376,7 @@ def _render_openai_tools(tools: Any, used_names: set[str]) -> list[str]:
     return lines
 
 
-def render_openai_text(openai: Any) -> str:
+def render_openai_text(openai: Any, *, meta: Any = None) -> str:
     """openai 视图（function-calling 形态）→ 逐轮文本。
 
     **先列 ``tools`` 备选声明, 再列逐轮消息**——训练视图是
@@ -393,18 +396,24 @@ def render_openai_text(openai: Any) -> str:
 
     Args:
         openai: dict（含 messages / tools 键）或 list[message]。
+        meta: 任务视图的来源映射，用于标注编排器实际执行的操作。
     """
     # 解包:dict 形态 → 取出 messages list 与 tools 段
     tools: Any = None
     if isinstance(openai, dict) and openai.get("previous_sessions"):
         segments = [*openai["previous_sessions"], {k: openai[k] for k in ("tools", "messages")}]
-        return "\n\n".join(f"══ 独立会话 {i} ══\n{render_openai_text(session)}"
+        return "\n\n".join(f"══ 独立会话 {i} ══\n{render_openai_text(session, meta=meta)}"
                            for i, session in enumerate(segments, 1))
     if isinstance(openai, dict):
         tools = openai.get("tools")
         openai = openai.get("messages")
     if not isinstance(openai, list):
         return "(openai 视图缺失或形态异常)"
+    sources = meta.get("search_projection") if isinstance(meta, Mapping) else None
+    orchestrator_calls = {
+        cid for source in (sources or {}).values() for cid, call in source["calls"].items()
+        if call["actor"] == "orchestrator"
+    }
     # 本轨迹真实调用过的工具名——给 tools 段标注 [已调用] / [未调用]。
     used_names: set[str] = set()
     for message in openai:
@@ -425,8 +434,9 @@ def render_openai_text(openai: Any) -> str:
             if not isinstance(call, dict):
                 continue
             function = call.get("function") or {}
+            actor = "编排器" if str(call.get("id")) in orchestrator_calls else role
             lines.append(
-                f"── {role} → tool_call ──\n{function.get('name', '?')}"
+                f"── {actor} → tool_call ──\n{function.get('name', '?')}"
                 f"({function.get('arguments', '')})"
             )
     return "\n".join(lines) if lines else "(空)"
@@ -519,7 +529,7 @@ def build_task_data(
         "scorecard_text": render_scorecard_text(scorecard),
         "risk_hints_text": render_risk_hints(scorecard),
         # 轨迹只展示 openai 视图（超集，含 tools）—— 见 export_trajectory_one 的注释
-        "openai_text": render_openai_text(views.get("openai")),
+        "openai_text": render_openai_text(views.get("openai"), meta=views.get("meta")),
         "meta_text": render_meta_text(views.get("meta")),
         # ``messages_view`` 控件的占位值（恒空）—— 控件名须留，理由同 export_trajectory_one
         "messages_view_text": "",
@@ -695,7 +705,8 @@ def export_trajectory_one(
     openai_messages = (
         openai.get("messages") if isinstance(openai, Mapping) else openai
     )
-    retrieval = views.get("schema_version") == "task-view.v3"
+    expanded = views.get("schema_version") == SEARCH_VIEW
+    retrieval = expanded or views.get("schema_version") == "task-view.v3"
     problems = projection_problems(
         plain if isinstance(plain, list) else [],
         openai_messages if isinstance(openai_messages, list) else [],
@@ -707,10 +718,21 @@ def export_trajectory_one(
             previous = openai.get("previous_sessions", [])
             if [s["session_id"] for s in previous] != meta["retrieval"]["sessions"][:-1]:
                 problems.append("前序会话次序不一致")
-            for session in previous:
-                if session["status"] == "completed":
-                    session_steps(session["messages"], session["tools"], session["inputs"])
-            session_steps(openai_messages, openai["tools"], meta["inputs"])
+            uid = meta["retrieval"]["sessions"][-1]
+            sources = meta["search_projection"] if expanded else {}
+            if expanded:
+                if set(sources) != set(meta["retrieval"]["sessions"]) or retrieval_plain(openai_messages) != plain:
+                    raise ValueError("Search replay differs from task view")
+            final = dict(session_id=uid, inputs=meta["inputs"], tools=openai["tools"],
+                         messages=openai_messages, status=sources[uid]["status"] if expanded else "completed")
+            for session in [*previous, final]:
+                blocked = set()
+                if expanded:
+                    source = sources[session["session_id"]]
+                    session = restore_search_session(session, source)
+                    blocked = set(source["blocked"])
+                if session["status"] == "completed" or session["session_id"] == uid:
+                    session_steps(session["messages"], session["tools"], session["inputs"], blocked=blocked)
             if openai_messages[-1]["content"] != meta["retrieval"]["answer"]:
                 problems.append("整轮答复与归档不一致")
         except (TypeError, KeyError, ValueError, IndexError, AttributeError) as exc:
@@ -755,7 +777,7 @@ def export_trajectory_one(
         # 它含 tools 备选声明 + 结构化 tool_calls，是 messages 段的**超集**
         # （95 条逐行核对：messages 段没有一行是 openai 段没有的）⇒
         # 展示它一份即可，两份都存就是纯冗余（各占 300 万字符）。
-        "openai_text": render_openai_text(views.get("openai")),
+        "openai_text": render_openai_text(openai, meta=views.get("meta")),
         "meta_text": render_meta_text(views.get("meta")),
         # ``messages_view`` 控件的**占位值**（恒为空串）。
         # ⚠️ 控件名必须留着：LS 端已有人工标注（task 91）里存着

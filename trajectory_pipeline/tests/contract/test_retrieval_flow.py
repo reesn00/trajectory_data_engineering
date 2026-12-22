@@ -8,6 +8,8 @@ import pytest
 
 from trajectory_pipeline.assembler.native import export_native
 from trajectory_pipeline.assembler.native_views import render_native_views
+from trajectory_pipeline.assembler.task_trajectory import task_view
+from trajectory_pipeline.evaluation.golden_ls.exporter import render_sft_block, render_trajectory_block
 from trajectory_pipeline.evaluation.ls_bridge.exporter import ProjectionMismatch, export_trajectory_one
 from trajectory_pipeline.evaluation.scout.native import select_targets, write_native_scout
 from trajectory_pipeline.evaluation.trajectory_eval.native import evaluate_paths, evaluate_runs
@@ -163,13 +165,19 @@ def lookup(tmp_path, monkeypatch, worker):
         elif any(v["success"] for v in archive["visits"]):
             assert metrics["training"] == 1, (tmp_path / "native/quality.json").read_text("utf8")
             row = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
-            assert row["messages"] == view["openai"]["messages"]
+            original = archive["visits"][-1]["hermes_trace"]
+            assert row == {key: original[key] for key in ("messages", "tools")}
+            assert row["messages"][2]["tool_calls"][0]["function"]["name"] == "get_search_results"
             assert "controller_" not in json.dumps(row)
         return archive
 
     failures = []
     return SimpleNamespace(run=run, log=log, driver=driver, browser=browser, perceptor=perceptor, failures=failures,
                            proposals=proposals, interactions=interactions)
+
+
+def _calls(session):
+    return [c["function"]["name"] for m in session["messages"] for c in m.get("tool_calls", [])]
 
 
 @pytest.mark.asyncio
@@ -188,6 +196,22 @@ async def test_single_site(lookup, tmp_path):
     assert names.index("recommend_candidates") < names.index("select_target") < names.index("navigate")
     assert names.index("verify_playback") < names.index("sample") < names.index("report_site_result")
     records = [json.loads((tmp_path / "native/nodes.jsonl").read_text("utf8"))]
+    view = render_native_views(tmp_path / "native")["task_views/t.json"]
+    assert view["schema_version"] == "task-view.v4"
+    opened = view["openai"]
+    assert _calls(opened) == ["search", "observe", "extract_candidates", "filter_candidates",
+                              "recommend_candidates", "site_navigate", "verify_playback", "report_site_result"]
+    assert "get_search_results" not in json.dumps(opened)
+    assert opened["messages"][1] == records[0]["messages"][1]
+    assert opened["messages"][0]["content"].startswith(records[0]["messages"][0]["content"] + "\n\n轨迹合成")
+    assert "运行环境：" not in records[0]["messages"][0]["content"]
+    assert view["messages"][0] == opened["messages"][0]
+    assert opened["messages"][10:] == records[0]["messages"][4:]
+    assert view["meta"]["coverage"]["calls"] == 5
+    assert view["meta"]["coverage"]["view_calls"] == 8
+    receipt = json.loads(opened["messages"][9]["content"])
+    assert receipt.pop("counts") == {"extracted": 1, "accepted": 1, "delivered": 1}
+    assert receipt == json.loads(records[0]["messages"][3]["content"])
     path = tmp_path / "T001__r.json"
     assert not any(f.code == "steps_missing" for f in check_archive(path).findings)
     result = evaluate_paths([path], records=records).model_metrics["native"]["runs"][0]
@@ -199,6 +223,64 @@ async def test_single_site(lookup, tmp_path):
     path.write_text(json.dumps(archive), encoding="utf8")
     with pytest.raises(ValueError, match="Changed task conclusion"):
         evaluate_paths([path], records=records)
+
+
+@pytest.mark.asyncio
+async def test_synthesis_environment_replays_across_hosts(lookup, tmp_path, monkeypatch):
+    env = dict(system="Windows 11", platform="win32 (AMD64)", shell="PowerShell",
+               time="2026-12-22T08:00:00+00:00")
+    snapshot = Mock(return_value=env)
+    monkeypatch.setattr("trajectory_pipeline.assembler.native.collect_runtime_env", snapshot)
+    lookup.failures.append(True)
+    lookup.driver.observe.side_effect = lambda **kw: Observation(
+        lookup.driver.goto.call_args.args[0], TITLE, TITLE,
+        links=(LinkItem(text=TITLE, href=URL), LinkItem(text=TITLE, href=OTHER)))
+    await lookup.run()
+    snapshot.assert_called_once_with()
+    snapshot.side_effect = AssertionError("Audit must reuse the archived environment")
+    folder = tmp_path / "native"
+    task = json.loads((folder / "records.jsonl").read_text("utf8"))
+    assert task["synthesis_env"] == env
+    views = render_native_views(folder)
+    opened = views["views/t_openai.json"]
+    assert opened["previous_sessions"]
+    for session in [*opened["previous_sessions"], opened]:
+        system = session["messages"][0]["content"]
+        assert system == (retrieval_worker.SYSTEM + "\n\n轨迹合成时的运行环境：\n"
+                          "- 系统：Windows 11\n- 平台：win32 (AMD64)\n"
+                          "- 终端：PowerShell\n- 时间：2026-12-22T08:00:00+00:00\n")
+    assert opened["messages"] == task["openai"]["messages"] == views["task_views/t.json"]["openai"]["messages"]
+    rebuilt = tmp_path / "rebuilt"
+    files, _ = export_native([tmp_path / "T001__r.json"], rebuilt, audit_reference=folder)
+    assert all(p.read_bytes() == (folder / p.name).read_bytes() for p in files)
+    task["synthesis_env"]["shell"] = "bash"
+    (folder / "records.jsonl").write_text(json.dumps(task), "utf8")
+    with pytest.raises(ValueError, match="projection changed"):
+        render_native_views(folder)
+
+
+@pytest.mark.asyncio
+async def test_legacy_rebuild_and_supervision(lookup, tmp_path):
+    await lookup.run()
+    folder = tmp_path / "native"
+    records = folder / "records.jsonl"
+    task = json.loads(records.read_text("utf8"))
+    task.pop("synthesis_env")
+    task.pop("view_version")
+    legacy = task_view(task)
+    task.update(openai=legacy["openai"], meta=legacy["meta"])
+    records.write_text(json.dumps(task, ensure_ascii=False) + "\n", "utf8")
+    assert render_native_views(folder)["task_views/t.json"] == legacy
+    assert legacy["schema_version"] == "task-view.v3"
+    assert _calls(legacy["openai"])[0] == "get_search_results"
+    files, _ = export_native([tmp_path / "T001__r.json"], tmp_path / "rebuilt", audit_reference=folder)
+    assert all(p.read_bytes() == (folder / p.name).read_bytes() for p in files)
+    index = folder / "supervision.jsonl"
+    row = json.loads(index.read_text("utf8"))
+    row["assistant_indices"].append(18)
+    index.write_text(json.dumps(row) + "\n", "utf8")
+    with pytest.raises(ValueError, match="training row"):
+        render_native_views(folder)
 
 
 @pytest.mark.asyncio
@@ -277,11 +359,50 @@ async def test_refusal_starts_new_authorized_session(lookup, cause):
 
 
 @pytest.mark.asyncio
-async def test_no_candidate(lookup):
+@pytest.mark.parametrize("cause", ["search", "observe", "captcha"])
+async def test_search_stopped(lookup, tmp_path, cause):
+    if cause == "captcha":
+        lookup.driver.observe.return_value = Observation("https://www.baidu.com/s", "百度安全验证", "")
+    elif cause == "search":
+        lookup.driver.goto.side_effect = TimeoutError()
+    else:
+        lookup.driver.observe.side_effect = TimeoutError()
+    lookup.proposals.extend([("get_search_results", {}), "搜索未完成，没有找到可验证的网址。"])
+    await lookup.run()
+    opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
+    assert _calls(opened) == (["search"] if cause == "search" else ["search", "observe"])
+    receipt = json.loads(opened["messages"][-2]["content"])
+    assert receipt["finish"] and not receipt["candidates"]
+    if cause == "captcha":
+        assert receipt["blocked"] == "captcha" and receipt["reason"] == "search_blocked"
+    else:
+        assert receipt["error"] == "TimeoutError" and receipt["reason"] == "search_failed"
+
+
+@pytest.mark.asyncio
+async def test_fallback_after_read_does_not_repeat_search(lookup, tmp_path):
+    lookup.proposals.extend([("get_search_results", {}), "拒绝推荐"])
+    lookup.perceptor.decide.side_effect = [
+        Decision(Q.CLASSIFY_SEARCH_LINKS, True, 1, "电视剧", "llm", {"video_site": [{"url": URL}]}),
+        Decision(Q.PLAYER_OK, True, 1, "播放", "rule"),
+    ]
+    await lookup.run()
+    opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
+    first, second, *_ = [*opened["previous_sessions"], opened]
+    assert _calls(first) == ["search", "observe", "extract_candidates", "filter_candidates"]
+    assert _calls(second)[:2] == ["load_retrieval_context", "site_navigate"]
+    assert json.loads(second["messages"][3]["content"])["authorization"]["source"] == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_no_candidate(lookup, tmp_path):
     lookup.driver.observe.return_value = Observation("https://www.baidu.com/s", TITLE, TITLE)
     lookup.proposals.extend([("get_search_results", {}), "没有找到可验证的网址。"])
     archive = await lookup.run()
     assert archive["visits"] == [] and archive["retrieval"]["issues"] == []
+    opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
+    assert _calls(opened) == ["search", "observe", "extract_candidates", "filter_candidates"]
+    assert json.loads(opened["messages"][-2]["content"])["reason"] == "no_candidates"
     row = evaluate_runs({"test.json": archive}).model_metrics["native"]["runs"][0]
     assert not row["business_success"] and row["answer_quality"]["complete"]
     assert row["answer_quality"]["issues"] == []
@@ -290,7 +411,7 @@ async def test_no_candidate(lookup):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("refill", [False, True])
-async def test_failure_requires_new_grant(lookup, refill):
+async def test_failure_requires_new_grant(lookup, refill, tmp_path):
     def search(**kw):
         url = lookup.driver.goto.call_args.args[0]
         urls = (URL, OTHER) if not refill else (URL,) if lookup.driver.goto.await_count == 1 else (OTHER,)
@@ -304,6 +425,16 @@ async def test_failure_requires_new_grant(lookup, refill):
     assert lookup.interactions.count("recommend_candidates") == 2
     assert archive["retrieval"]["issues"] == []
     assert OTHER in archive["retrieval"]["answer"]
+    opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
+    assert _calls(opened["previous_sessions"][0])[:4] == [
+        "search", "observe", "extract_candidates", "filter_candidates"]
+    if refill:
+        assert _calls(opened)[:3] == ["search", "observe", "filter_candidates"]
+        assert "engine" not in json.loads(opened["messages"][2]["tool_calls"][0]["function"]["arguments"])
+        assert "extracted" not in json.loads(opened["messages"][7]["content"])["counts"]
+    else:
+        assert _calls(opened)[0] == "load_retrieval_context"
+        assert json.loads(opened["messages"][3]["content"])["previous"]
 
 
 @pytest.mark.asyncio
@@ -331,6 +462,19 @@ async def test_offline_consumers(lookup, tmp_path):
     assert "拒绝推荐" in data["openai_text"] and "独立会话 2" in data["openai_text"]
     assert data["openai_text"].endswith(view["meta"]["retrieval"]["answer"])
     assert "controller_" not in data["openai_text"]
+    assert "编排器 → tool_call" in data["openai_text"]
+    assert "轨迹合成时的运行环境：" in data["openai_text"]
+    assert "get_search_results" not in data["openai_text"]
+    assert "编排器 → tool_call" in render_trajectory_block(view, tid="t")
+    sample = render_sft_block(view, tid="t")
+    assert "编排器 → tool_call" in sample and "训练样本见 native/training.jsonl" in sample
+    sessions = [*view["openai"]["previous_sessions"], view["openai"]]
+    assert sum(_calls(s).count("search") for s in sessions) == 1
+    assert _calls(sessions[1])[:4] == ["search", "observe", "extract_candidates", "filter_candidates"]
+    assert json.loads(sessions[1]["messages"][9]["content"])["authorization"]["url"] == URL
+    if len(sessions) > 2:
+        assert _calls(sessions[-1]) == ["load_retrieval_context"]
+        assert json.loads(sessions[-1]["messages"][3]["content"])["corrections"]
     view["openai"]["messages"][2]["tool_calls"][0]["id"] = "changed"
     path.write_text(json.dumps(view), encoding="utf8")
     with pytest.raises(ProjectionMismatch):

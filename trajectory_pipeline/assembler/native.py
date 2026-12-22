@@ -7,11 +7,36 @@ from typing import Any
 
 from trajectory_pipeline.assembler.task_trajectory import task_record, task_view
 from trajectory_pipeline.common.atomic import write_json_atomic, write_text_atomic
+from trajectory_pipeline.common.runtime_env import collect_runtime_env
 from trajectory_pipeline.native_traces import check_credentials, project_run, rejection
 from trajectory_pipeline.sample_gate import has_native
 
 
-def export_native(paths: list[Path], folder: Path) -> tuple[tuple[Path, ...], dict[str, int]]:
+def _audit_views(reference):
+    if reference is None:
+        return {}
+    records = reference / "records.jsonl"
+    if reference.is_symlink() or records.is_symlink() or not records.is_file():
+        return {}
+    snapshots = {}
+    with records.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                task = json.loads(line)
+            except ValueError:
+                # 损坏的参考档仍由调用方按字节比对报错，不能用于选择旧版格式。
+                return {}
+            if (isinstance(task, dict) and task.get("schema_version") == "task-trajectory.v2"
+                    and isinstance(task.get("trajectory_id"), str)):
+                snapshots[task["trajectory_id"]] = (task.get("view_version"), task.get("synthesis_env"))
+    return snapshots
+
+
+def export_native(paths: list[Path], folder: Path, *,
+                  audit_reference: Path | None = None) -> tuple[tuple[Path, ...], dict[str, int]]:
+    """Export task and training records, preserving historical view versions during audit."""
+    snapshots = _audit_views(audit_reference)
+    environment = None
     records, training, preview, rows = [], [], [], []
     tasks, supervision = [], []
     seen = set()
@@ -22,6 +47,17 @@ def export_native(paths: list[Path], folder: Path) -> tuple[tuple[Path, ...], di
             continue
         runs += 1
         task = task_record(path, run)
+        if task["trajectory_id"] in snapshots:
+            version, archived_env = snapshots[task["trajectory_id"]]
+            if version is None:
+                task.pop("view_version", None)
+            elif archived_env is not None:
+                task["synthesis_env"] = archived_env
+        elif "view_version" in task:
+            # 批内只读一次时钟。审计必须重用首轮合成快照，否则同一份归档会产生不同字节。
+            if environment is None:
+                environment = collect_runtime_env()
+            task["synthesis_env"] = environment
         if task["trajectory_id"].casefold() in seen:
             raise ValueError("Duplicate task trajectory_id")
         seen.add(task["trajectory_id"].casefold())

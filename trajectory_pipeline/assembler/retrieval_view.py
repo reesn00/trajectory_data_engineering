@@ -4,24 +4,10 @@ import re
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+from trajectory_pipeline.assembler.search_projection import project_search
 from trajectory_pipeline.common.task_events import allowed_entry as _allowed
-from trajectory_pipeline.projection import ACTION_PREFIX
+from trajectory_pipeline.projection import SEARCH_VIEW, retrieval_plain
 from trajectory_pipeline.retrieval_traces import session_steps
-
-
-def _plain(messages):
-    result = []
-    for m in messages:
-        if m.get("tool_calls"):
-            fn = m["tool_calls"][0]["function"]
-            action = f"{ACTION_PREFIX}{fn['name']}({fn['arguments']})"
-            content = m.get("content")
-            result.append({"role": "assistant", "content": f"{content}\n{action}" if content else action})
-        elif m["role"] == "tool":
-            result.append({"role": "user", "content": m["content"]})
-        else:
-            result.append(m)
-    return result
 
 
 def _validate_session(node, dispatched, calls):
@@ -171,6 +157,13 @@ def retrieval_view(record: dict) -> dict[str, Any]:
     if state["answer"] != answer:
         raise ValueError("Answer was not produced by Hermes")
     tid = record["trajectory_id"]
+    version = record.get("view_version", "task-view.v3")
+    if version == SEARCH_VIEW:
+        sessions, provenance = project_search(events, sessions, synthesis_env=record.get("synthesis_env"))
+        final = sessions[-1]
+        messages = final["messages"]
+    elif version != "task-view.v3":
+        raise ValueError("Unknown retrieval view version")
     openai = dict(trajectory_id=tid, messages=messages, tools=final["tools"])
     if len(sessions) > 1:
         openai["previous_sessions"] = sessions[:-1]
@@ -181,6 +174,10 @@ def retrieval_view(record: dict) -> dict[str, Any]:
                 coverage=dict(events=len(events), covered_events=len(events), actions=len(mapping),
                               calls=sum(row["actor"] == "hermes" for row in mapping),
                               internal=sum(row["actor"] == "browser_tool" for row in mapping)))
-    return dict(schema_version="task-view.v3", trajectory_id=tid, task_id=record["task_id"],
-                run_id=record["run_id"], title=record["title"], messages=_plain(messages),
+    if version == SEARCH_VIEW:
+        meta["search_projection"] = provenance
+        meta["coverage"]["view_calls"] = sum(len(m.get("tool_calls") or [])
+                                             for s in sessions for m in s["messages"])
+    return dict(schema_version=version, trajectory_id=tid, task_id=record["task_id"],
+                run_id=record["run_id"], title=record["title"], messages=retrieval_plain(messages),
                 openai=openai, meta=meta)
