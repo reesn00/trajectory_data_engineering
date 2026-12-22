@@ -1,4 +1,4 @@
-"""Build a read-only search replay from validated task events and Hermes receipts."""
+"""Build search trajectories from validated task events and Hermes receipts."""
 import hashlib
 import json
 from datetime import datetime
@@ -207,8 +207,9 @@ def _environment_suffix(env):
 
 
 def project_search(events: list[dict], sessions: list[dict], *,
-                   synthesis_env: dict[str, str] | None = None) -> tuple[list[dict], dict]:
-    """Expand each search at its first successful receipt, preserving session boundaries."""
+                   synthesis_env: dict[str, str] | None = None,
+                   training: bool = False) -> tuple[list[dict], dict]:
+    """Expand each search once per task replay or independently for each training session."""
     suffix = _environment_suffix(synthesis_env)
     rounds, provenance, projected = {}, {}, []
     pending, worker = [], []
@@ -239,7 +240,18 @@ def project_search(events: list[dict], sessions: list[dict], *,
                 system = view["messages"][0]
                 info["system_suffix"] = suffix
                 view = dict(view, messages=[dict(system, content=system["content"] + suffix), *view["messages"][1:]])
-            if info["calls"] and sid in rounds:
+            # 训练行独立消费，前序会话可能未入选，不能消耗掉后续会话需要的搜索事件。
+            if training and any(c["name"] == "search" for c in info["calls"].values()):
+                for call in info["calls"].values():
+                    call["trainable"] = True
+                system, *tail = view["messages"]
+                info["original_system"] = system
+                prompt = system["content"].replace("先读取已取得的搜索结果", "先搜索并观察结果页，提取候选并按授权域名过滤")
+                view = dict(view, messages=[dict(system, content=prompt), *tail])
+                for tool in view["tools"][:len(info["calls"])]:
+                    function = tool["function"]
+                    function["description"] = function["description"].removeprefix("编排器")
+            if not training and info["calls"] and sid in rounds:
                 rounds[sid] = []
             if view["status"] == "completed" and not any(
                     c["function"]["name"] == _READ for m in view["messages"] for c in m.get("tool_calls") or []):

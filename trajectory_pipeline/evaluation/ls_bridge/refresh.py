@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from trajectory_pipeline.evaluation.ls_bridge.exporter import (
+    _TrainingIndex,
     export_trajectory_one,
     read_trajectory_records,
 )
@@ -162,6 +163,7 @@ def plan_refresh(
     failed: list[tuple[str, str]] = []
     histogram: dict[str, int] = {}
 
+    training_index = _TrainingIndex()
     for bucket, record in records:
         if wanted and bucket not in wanted:
             continue
@@ -182,7 +184,7 @@ def plan_refresh(
             continue
         try:
             task, prediction, hits = export_trajectory_one(
-                record, bucket, task_views_root=task_views_root
+                record, bucket, task_views_root=task_views_root, training_index=training_index
             )
         except Exception as exc:  # noqa: BLE001 - 单条失败不打断整批
             failed.append((sid, f"导出失败 {type(exc).__name__}: {exc}"))

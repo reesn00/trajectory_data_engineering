@@ -44,17 +44,14 @@
   <TextArea name="risk_hints" toName="task_anchor" editable="true" rows="3"
             value="$risk_hints_text"/>
 
-  <!-- ═══ 轨迹 ═══  只展示 openai 视图（P3 function-calling 训练视图）。
-       ⚠️ messages 视图已**不再展示**：openai 视图是它的**超集**
-       （含 tools 备选声明 + 结构化 tool_calls；95 条逐行核对，
-       messages 段没有一行是 openai 段没有的）⇒ 展示两份就是纯冗余。
+  <!-- Hermes 任务逐条展示 native/training.jsonl 中的完整样本。
        ⚠️ 控件名 `messages_view` **必须留着**：LS 端已有人工标注里
        存着 from_name=messages_view 的 region —— 删控件会让那条 region
        成孤儿（服务端不校验 from_name ⇒ 不报错，但可能在下次编辑提交时
        被丢掉）。控件在、值为空 ⇒ region 不孤儿，标注员的修正稿仍
        留在 annotation 里。-->
-  <Header value="══ OpenAI 视图 ══  对话与工具调用（可改，提交后修正稿存入标注）"/>
-  <TextArea name="openai_view" toName="task_anchor" editable="true" rows="16"
+  <Header value="══ OpenAI 训练样本 ══  工具定义与对话（可改，提交后修正稿存入标注）"/>
+  <TextArea name="openai_view" toName="task_anchor" editable="true" rows="30"
             value="$openai_text"/>
 
   <!-- messages 视图的占位框（恒空）。控件名留着只为兼容已有人工标注的

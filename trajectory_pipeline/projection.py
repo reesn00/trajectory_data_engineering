@@ -66,6 +66,8 @@ def restore_search_session(session: dict, provenance: dict) -> dict:
     """Recover original Hermes inputs from one task-view.v4 session."""
     if search_projection_digest(session, provenance) != provenance["digest"]:
         raise ValueError("Search projection changed")
+    if "original_system" in provenance:
+        session = dict(session, messages=[provenance["original_system"], *session["messages"][1:]])
     if suffix := provenance.get("system_suffix"):
         system, *tail = session["messages"]
         if system["role"] != "system" or not system["content"].endswith(suffix):

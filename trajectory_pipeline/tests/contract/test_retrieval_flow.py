@@ -166,8 +166,15 @@ def lookup(tmp_path, monkeypatch, worker):
             assert metrics["training"] == 1, (tmp_path / "native/quality.json").read_text("utf8")
             row = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
             original = archive["visits"][-1]["hermes_trace"]
-            assert row == {key: original[key] for key in ("messages", "tools")}
-            assert row["messages"][2]["tool_calls"][0]["function"]["name"] == "get_search_results"
+            assert _calls(row)[0] == "search"
+            assert "get_search_results" not in json.dumps(row)
+            assert row["messages"][1] == original["messages"][1]
+            assert row["messages"][-len(original["messages"][4:]):] == original["messages"][4:]
+            labels = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))
+            assert labels["assistant_indices"] == [
+                i for i, msg in enumerate(row["messages"]) if msg["role"] == "assistant"
+            ]
+            assert all(c["trainable"] for c in labels["search_projection"]["calls"].values())
             assert "controller_" not in json.dumps(row)
         return archive
 
@@ -202,6 +209,13 @@ async def test_single_site(lookup, tmp_path):
     assert _calls(opened) == ["search", "observe", "extract_candidates", "filter_candidates",
                               "recommend_candidates", "site_navigate", "verify_playback", "report_site_result"]
     assert "get_search_results" not in json.dumps(opened)
+    training = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
+    assert training["messages"][1:] == opened["messages"][1:]
+    assert "先搜索" in training["messages"][0]["content"]
+    assert "编排器" not in json.dumps(training, ensure_ascii=False)
+    assert [tool["function"]["name"] for tool in training["tools"]] == [
+        tool["function"]["name"] for tool in opened["tools"]
+    ]
     assert opened["messages"][1] == records[0]["messages"][1]
     assert opened["messages"][0]["content"].startswith(records[0]["messages"][0]["content"] + "\n\n轨迹合成")
     assert "运行环境：" not in records[0]["messages"][0]["content"]
@@ -459,12 +473,19 @@ async def test_offline_consumers(lookup, tmp_path):
     task, _, _ = export_trajectory_one(record, "quarantine", task_views_root=tmp_path)
     data = task["data"]
     assert "仅评估入选站点" in data["scorecard_text"]
-    assert "拒绝推荐" in data["openai_text"] and "独立会话 2" in data["openai_text"]
-    assert data["openai_text"].endswith(view["meta"]["retrieval"]["answer"])
-    assert "controller_" not in data["openai_text"]
-    assert "编排器 → tool_call" in data["openai_text"]
-    assert "轨迹合成时的运行环境：" in data["openai_text"]
+    training = folder / "training.jsonl"
+    assert json.loads(data["openai_text"]) == json.loads(training.read_text("utf8"))
     assert "get_search_results" not in data["openai_text"]
+    assert "编排器 → tool_call" not in data["openai_text"]
+    original = training.read_bytes()
+    try:
+        changed = json.loads(original)
+        changed["messages"][9]["content"] = "{}"
+        training.write_text(json.dumps(changed), encoding="utf8")
+        with pytest.raises(ProjectionMismatch, match="training.jsonl"):
+            export_trajectory_one(record, "quarantine", task_views_root=tmp_path)
+    finally:
+        training.write_bytes(original)
     assert "编排器 → tool_call" in render_trajectory_block(view, tid="t")
     sample = render_sft_block(view, tid="t")
     assert "编排器 → tool_call" in sample and "训练样本见 native/training.jsonl" in sample

@@ -62,6 +62,7 @@ from trajectory_pipeline.projection import (
     tool_declaration_problems,
 )
 from trajectory_pipeline.storage.read_p3 import read_views
+from trajectory_pipeline.storage.read_training import training_rows
 from trajectory_pipeline.storage.task_views import read_task_view, task_views_dir
 
 log = logging.getLogger(__name__)
@@ -663,11 +664,37 @@ def export_one(
     return build_task(data), build_prediction(data, scorecard), []
 
 
+class _TrainingIndex:
+    def __init__(self):
+        self.rows = None
+
+    def samples(self, folder, tid, meta):
+        if self.rows is None:
+            rows = {}
+            try:
+                for node, sample in training_rows(folder):
+                    ctx = node["meta"]["execution"]
+                    rows.setdefault(ctx["task_trajectory_id"], []).append(
+                        (node["trajectory_id"], ctx["task_id"], ctx["run_id"], sample)
+                    )
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise ProjectionMismatch(f"native/training.jsonl 校验失败: {exc}") from exc
+            self.rows = rows
+        selected = self.rows.get(tid)
+        if not selected or any(
+            uid not in meta["nodes"] or task != meta["task_id"] or run != meta["run_id"]
+            for uid, task, run, _ in selected
+        ):
+            raise ProjectionMismatch(f"{tid} 缺少匹配的 native/training.jsonl 样本")
+        return [sample for _, _, _, sample in selected]
+
+
 def export_trajectory_one(
     record: TrajectoryRecord,
     bucket: str,
     *,
     task_views_root: str | Path | None = None,
+    training_index: _TrainingIndex | None = None,
     scorecard_enabled: bool = True,
     scan_settings: Any = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[ScanHit]]:
@@ -761,6 +788,17 @@ def export_trajectory_one(
     if not scorecard_enabled:
         scorecard = {**scorecard, "enabled": False}
 
+    samples = []
+    if retrieval or views.get("schema_version") == "task-view.v2":
+        folder = task_views_dir(task_views_root).parent / "native"
+        samples = (training_index or _TrainingIndex()).samples(folder, tid, views["meta"])
+        openai_text = "\n\n".join(
+            json.dumps(sample, ensure_ascii=False, indent=2, allow_nan=False)
+            for sample in samples
+        )
+    else:
+        openai_text = render_openai_text(openai, meta=views.get("meta"))
+
     tags = list(record.get("tags") or [])
     data: dict[str, Any] = {
         "sample_id": tid,
@@ -773,11 +811,7 @@ def export_trajectory_one(
         "scorecard_text": ("仅评估入选站点，整轮结论见审计记录。\n" if retrieval else "")
                           + render_scorecard_text(scorecard),
         "risk_hints_text": render_risk_hints(scorecard),
-        # 轨迹**只展示 openai 视图**（P3 function-calling 训练视图）：
-        # 它含 tools 备选声明 + 结构化 tool_calls，是 messages 段的**超集**
-        # （95 条逐行核对：messages 段没有一行是 openai 段没有的）⇒
-        # 展示它一份即可，两份都存就是纯冗余（各占 300 万字符）。
-        "openai_text": render_openai_text(openai, meta=views.get("meta")),
+        "openai_text": openai_text,
         "meta_text": render_meta_text(views.get("meta")),
         # ``messages_view`` 控件的**占位值**（恒为空串）。
         # ⚠️ 控件名必须留着：LS 端已有人工标注（task 91）里存着
@@ -800,6 +834,8 @@ def export_trajectory_one(
     scan = scan_settings if scan_settings is not None else CredentialScanSettings()
     # ⚠️ 扫描**读源**（原始视图），不读 task.data —— 见 _scan_source 的注释
     hits = scan_views(_scan_source(views), _SCAN_VIEW_KEYS, scan)
+    if samples:
+        hits.extend(scan_views({"openai_view_raw": samples}, ("openai_view_raw",), scan))
     if hits:
         return None, None, hits
 
@@ -848,6 +884,7 @@ def export_batch(
     if limit is not None:
         records = records[: max(0, int(limit))]
 
+    training_index = _TrainingIndex()
     for bucket, record in records:
         tid = str(record.get("trajectory_id", ""))
         # ⚠️ **H-36：归因「LLM 没答」的缺判不进上传计划**——
@@ -866,6 +903,7 @@ def export_batch(
                 record,
                 bucket,
                 task_views_root=task_views_root,
+                training_index=training_index,
                 scorecard_enabled=settings.scorecard.enabled,
                 scan_settings=settings.credential_scan,
             )
