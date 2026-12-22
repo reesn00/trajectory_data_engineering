@@ -3,8 +3,21 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 VERSION = "task-event.v1"
+RETRIEVAL = "hermes-retrieval-1"
+
+
+def allowed_entry(url: str, hosts: set[str] | list[str]) -> bool:
+    if not isinstance(url, str) or any(c.isspace() for c in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return (parsed.scheme in {"http", "https"} and parsed.hostname in hosts
+            and parsed.username is None and "\\" not in url)
 
 
 def read_events(root: Path, run: dict) -> list[dict]:
@@ -26,6 +39,8 @@ def read_events(root: Path, run: dict) -> list[dict]:
             or not rows or rows[0]["kind"] != "task_start" or rows[-1]["kind"] != "task_end"):
         raise ValueError("Incomplete task event stream")
     positions = {}
+    if manifest.get("flow") != run.get("retrieval", {}).get("flow"):
+        raise ValueError("Task flow mismatch")
     for i, row in enumerate(rows, 1):
         if (row["schema_version"] != VERSION or row["seq"] != i or row["event_id"] != f"e{i}"
                 or any(row[k] != v for k, v in key.items())):

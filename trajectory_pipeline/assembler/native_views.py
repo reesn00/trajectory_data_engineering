@@ -7,6 +7,7 @@ from typing import Any
 
 from trajectory_pipeline.assembler.native import training_records
 from trajectory_pipeline.assembler.task_trajectory import task_view
+from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.native_traces import check_credentials
 
 
@@ -25,8 +26,9 @@ def task_views(folder: Path) -> Iterator[dict[str, Any]]:
                 if event["kind"] != "node_end" or event["node_id"] not in selected:
                     continue
                 node = selected.pop(event["node_id"])
-                if not re.search(r"(?:^|\n)运行环境：\n- 系统：[^\n]+\n- 平台：[^\n]+"
-                                 r"\n- 终端：[^\n]+\n- 时间：[^\n]+", node["messages"][0]["content"]):
+                if node["tool_surface"] != RETRIEVAL and not re.search(
+                        r"(?:^|\n)运行环境：\n- 系统：[^\n]+\n- 平台：[^\n]+"
+                        r"\n- 终端：[^\n]+\n- 时间：[^\n]+", node["messages"][0]["content"]):
                     raise ValueError("Missing Hermes runtime environment")
                 if (node["meta"]["execution"]["task_trajectory_id"] != tid
                         or event["messages"] != node["messages"] or event["tools"] != node["tools"]):
@@ -50,6 +52,8 @@ def render_native_views(folder: Path) -> dict[str, Any]:
         views[f"views/{tid}_messages.json"] = view["messages"]
         views[f"views/{tid}_openai.json"] = {"sample_id": tid, "messages": openai["messages"],
                                             "tools": openai["tools"]}
+        if "previous_sessions" in openai:
+            views[f"views/{tid}_openai.json"]["previous_sessions"] = openai["previous_sessions"]
         views[f"views/{tid}_meta.json"] = view["meta"]
         views[f"task_views/{tid}.json"] = view
         check_credentials(json.dumps(view, ensure_ascii=False, allow_nan=False))

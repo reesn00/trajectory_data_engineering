@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from trajectory_pipeline.common.task_events import read_events
+from trajectory_pipeline.common.task_events import RETRIEVAL, read_events
 from trajectory_pipeline.projection import ACTION_PREFIX, projection_problems, tool_declaration_problems
 
 _SYSTEM = (
@@ -22,6 +22,10 @@ def _json(value):
 def task_record(path: Path, run: dict) -> dict[str, Any]:
     events = read_events(path.parent, run)
     start, end = events[0], events[-1]
+    retrieval = run.get("retrieval", {}).get("flow") == RETRIEVAL
+    if retrieval and (run["retrieval"] != end["result"].get("retrieval")
+                      or run["outcomes"] != end["result"]["outcomes"]):
+        raise ValueError("Changed task conclusion")
     if (start["user_prompt"] != run["user_prompt"] or start["title"] != run["title"]
             or start["provenance"] != run["provenance"]):
         raise ValueError("Task intent changed")
@@ -36,7 +40,7 @@ def task_record(path: Path, run: dict) -> dict[str, Any]:
         if event["kind"] == "node_end":
             nodes[uid] = event
         elif event["kind"] == "node_start":
-            entries[uid] = event["arguments"]["url"]
+            entries[uid] = event["arguments"].get("url")
         elif (event["kind"] == "action_end" and event.get("name") == "sample"
               and event["status"] == "success"):
             sample = dict(event["result"]["sample"])
@@ -53,9 +57,12 @@ def task_record(path: Path, run: dict) -> dict[str, Any]:
             if not trace:
                 continue
             uid = trace["trajectory_id"]
+            if retrieval:
+                entries[uid] = trace["meta"].get("entry_url")
             if (uid not in nodes or uid in linked or entries.get(uid) != item["url"]
                     or nodes[uid]["messages"] != trace["messages"]
-                    or nodes[uid]["tools"] != trace["tools"]):
+                    or nodes[uid]["tools"] != trace["tools"]
+                    or (retrieval and nodes[uid]["inputs"] != trace["meta"].get("inputs", []))):
                 raise ValueError("Worker trace does not match event journal")
             evidence = trace.get("evidence", {})
             if ("final" in evidence and "first" in evidence and "second" in evidence
@@ -66,7 +73,8 @@ def task_record(path: Path, run: dict) -> dict[str, Any]:
         if uid not in linked:
             linked[uid] = dict(role="uncommitted", index=None, url=entries[uid])
     return {
-        "schema_version": "task-trajectory.v1", "trajectory_id": start["trajectory_id"],
+        "schema_version": "task-trajectory.v2" if retrieval else "task-trajectory.v1",
+        "trajectory_id": start["trajectory_id"],
         "task_id": run["task_id"], "run_id": run["run_id"], "batch_id": run["batch_id"],
         "title": run["title"], "source_archive": path.name, "nodes": linked,
         "fixture": bool(run["provenance"].get("fixture")),
@@ -254,12 +262,18 @@ def task_view(record: dict) -> dict[str, Any]:
             or any(e["seq"] != i or e["event_id"] != f"e{i}" or e["trajectory_id"] != tid
                    for i, e in enumerate(events, 1))):
         raise ValueError("Task event coverage mismatch")
-    actions = _actions(record)
+    retrieval = record["event_manifest"].get("flow") == RETRIEVAL
+    if not retrieval:
+        actions = _actions(record)
     digest = hashlib.sha256()
     for event in events:
         digest.update((_json(event) + "\n").encode("utf-8"))
     if digest.hexdigest() != record["event_manifest"]["sha256"]:
         raise ValueError("Embedded task events changed")
+    if retrieval:
+        from trajectory_pipeline.assembler.retrieval_view import retrieval_view
+
+        return retrieval_view(record)
     declarations = {}
     for event in events:
         if event["kind"] == "node_end":

@@ -231,6 +231,7 @@ class RunConfig:
     #: 调大步数时必须同步调整 per_site_timeout_s，避免超时提前收口。
     agent_max_steps: int | None = None
     hermes_wait_s: float = 180.0
+    hermes_retrieval: bool = False
     #: 执行器模式（2026-10-17 方案 13 §6.1，A3-1 从私有环境变量转正为
     #: 配置字段）。``scripted`` = 固定序列（:func:`~.steps.visit.visit_site`），
     #: ``agent`` = 站内自主导航（:func:`~.steps.agent_visit.agent_visit`）。
@@ -533,6 +534,7 @@ class RunRecord:
     #:
     #: 空 dict = 手工路径（与 ``provenance``、``user_prompt`` 同款约定）。
     run_config: dict[str, Any] = field(default_factory=dict)
+    retrieval: dict[str, Any] = field(default_factory=dict)
     #: **搜索阶段**的动作流。站点级动作在各 ``VisitResult.steps`` 里——
     #: 拆开是因为搜索与遍历是两种不同的决策单元（P2 切成两条样本）。
     #:
@@ -695,6 +697,7 @@ class RunRecord:
             "llm_calls": [dict(c) for c in self.llm_calls],
             "candidate_filter": dict(self.candidate_filter),
             "run_config": dict(self.run_config),
+            **({"retrieval": self.retrieval} if self.retrieval else {}),
             "provenance": dict(self.provenance),
             "system_prompt": self.system_prompt,
             "elapsed_ms": self.elapsed_ms,
@@ -1428,8 +1431,7 @@ class Orchestrator:
         # 该串同时送入 agent_loop 与 P1 存档，轨迹组装逐字回放。
         # scripted 路径与纯 Hermes 路径不调用 agent_loop，不生成（留空串，
         # 组装端回落旧常量）——避免回放一份执行侧从未收到的提示词。
-        # Hermes 节点由 HermesRuntime 在启动 Worker 前注入同一环境块，
-        # 实际 system 记录在各自 hermes_trace.messages[0]。
+        # Hermes 提示保存在各自的 hermes_trace.messages[0]，直搜检索会话不注入环境块。
         self._env_block = ""
         has_legacy_agent = (
             self._hermes_target is None
@@ -1467,6 +1469,9 @@ class Orchestrator:
         # 它们实现账本接口。
         if hasattr(self._perceptor, "llm_calls"):
             self._perceptor.llm_calls = record.llm_calls
+        retrieval = (self._cfg.hermes_retrieval and self._hermes_target is not None
+                     and self._cfg.discovery_path == "direct" and not seasons
+                     and task_scope not in {"aggregate", "unknown_title"})
         if self._cfg.discovery_path == "aggregator" and search_query:
             # taskgen 的检索词是按 persona 渲染的**片名**检索，B 路径
             # 用不上——静默忽略会让「这批 B 为什么 query 是聚合词」
@@ -1534,6 +1539,8 @@ class Orchestrator:
             log.warning("[%s] 搜索页采集失败：%s: %s",
                         task_id, type(exc).__name__, exc)
             record.warnings.append(f"搜索页采集失败: {type(exc).__name__}: {exc}")
+            if retrieval:
+                return await self._retrieve(record, started, "search_failed")
             task_events.record("decision", "stop", result={"reason": "search_failed"})
             record.elapsed_ms = int((time.monotonic() - started) * 1000)
             return self._seal(record)
@@ -1565,7 +1572,8 @@ class Orchestrator:
         task_events.record("guardrail", "search_gate", result={"blocked": blocked, "url": record.search_obs.url})
         if blocked:
             record.search_blocked = blocked
-            task_events.record("decision", "stop", result={"reason": "search_blocked"})
+            if not retrieval:
+                task_events.record("decision", "stop", result={"reason": "search_blocked"})
             # Gatekeeper 统一账本（方案 12 阶段 G）：同一拦截事件的
             # 结构化记账，与 search_blocked / warnings **并存不替代**——
             # 那两处是冻结口径的现行字段，这里是 D-A3 的最小事件账本
@@ -1591,6 +1599,8 @@ class Orchestrator:
                 f"直接重跑同一引擎大概率仍是验证码页"
             )
             await rationale_task
+            if retrieval:
+                return await self._retrieve(record, started, "search_blocked")
             record.elapsed_ms = int((time.monotonic() - started) * 1000)
             return self._seal(record)
 
@@ -1661,6 +1671,9 @@ class Orchestrator:
             "allowed_hosts": sorted(entry_runtime.allowed_hosts) if entry_runtime else [],
             "filters": record.candidate_filter, "accepted": record.candidates,
         })
+        if retrieval:
+            await rationale_task
+            return await self._retrieve(record, started)
         log.info("[%s] 环节① 取回候选 %d 个（links=%d，过滤记账 %s）",
                  task_id, len(record.candidates),
                  len(record.search_obs.links), dict(record.candidate_filter))
@@ -1942,6 +1955,53 @@ class Orchestrator:
                  task_id, len(record.visits), successes, record.elapsed_ms,
                  len(record.warnings))
         return self._seal(record)
+
+    async def _retrieve(self, record, started, stop=""):
+        from trajectory_pipeline.executor.retrieval import Retrieval
+
+        flow = Retrieval(record, self._hermes_target, self._perceptor, self._cfg)
+        await flow.run(stop, refill=self._supplement)
+        record.elapsed_ms = int((time.monotonic() - started) * 1000)
+        return self._seal(record)
+
+    async def _supplement(self, record):
+        suffix = "电影 正片" if "电影" in record.user_prompt else "正片 选集"
+        query = f"{record.title} {suffix}"
+        if query == record.query or len(record.candidates) >= self._cfg.max_candidates:
+            return None
+        url = search_step.search_url(query, self._cfg.engine)
+        step = record.steps.act(actions.Action(tool="goto", params={"url": url}, origin="infrastructure"))
+        try:
+            async with asyncio.timeout(self._cfg.per_site_timeout_s):
+                with task_events.action("search", dict(url=url, query=query, supplemental=True)) as receipt:
+                    await self._driver.goto(url)
+                    receipt["result"] = {"requested_url": url}
+                with task_events.action("observe", {"url": url}) as receipt:
+                    obs = await self._driver.observe(max_chars=self._cfg.max_chars)
+                    receipt["result"] = _obs_json(obs)
+        except DriverSessionError:
+            raise
+        except (DriverError, TimeoutError, OSError) as exc:
+            record.steps.settle(step, error=type(exc).__name__)
+            record.warnings.append(f"补搜失败 {type(exc).__name__}")
+            return None
+        record.steps.settle(step, obs)
+        if intercept(obs) in BLOCK_VERDICTS or not same_search_page(url, obs.url):
+            task_events.record("guardrail", "supplement_blocked", result={"url": obs.url})
+            return None
+        previous = {c.url for c in record.candidates}
+        stats = {}
+        candidates = search_step.extract_candidates(obs, engine=self._cfg.engine, limit=len(obs.links),
+                                                    defer_host_dedup=True, stats=stats)
+        allowed = select_entries([c for c in candidates if c.url not in previous],
+                                 self._hermes_target.allowed_hosts, record.title,
+                                 self._cfg.max_candidates - len(previous), stats,
+                                 per_host=self._cfg.max_per_host)
+        task_events.record("guardrail", "filter_candidates", result={
+            "allowed_hosts": sorted(self._hermes_target.allowed_hosts),
+            "filters": stats, "accepted": allowed,
+        })
+        return query, obs, allowed
 
     def _seal(self, record: RunRecord) -> RunRecord:
         """收口一条 run：把**执行层自愈**抄进 run 级 warning（不许静默）。
@@ -2438,7 +2498,7 @@ class Orchestrator:
                     visit_player(
                         self._hermes_target, self._perceptor, ledger, result,
                         task_id=record.task_id, title=title,
-                        goal=record.user_prompt if record.provenance.get("task_scope") else "",
+                        goal=record.user_prompt or "",
                         task_prompt=record.user_prompt or "", target_season=target_season,
                         minimum=minimum_output_urls(record.provenance.get("output_contract")) or 0,
                         steps=22 if self._cfg.agent_max_steps is None else self._cfg.agent_max_steps,

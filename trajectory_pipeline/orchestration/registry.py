@@ -37,6 +37,7 @@ class HermesPrices(Strict):
 
 class Execution(Model):
     workers: int = Field(default=1, ge=1, le=4)
+    engine: Literal["baidu", "bing", "duckduckgo"] | None = None
     llm_profile: Literal["default", "agent"]
     executor_mode: Literal["agent", "scripted"]
     driver: Literal["camofox", "obscura"]
@@ -98,7 +99,7 @@ DELIVERY_SPECS = (
     StageSpec("task_execution", "preflight", Strict,
               handler="trajectory_pipeline.orchestration.plugins.task_execution:preflight"),
     StageSpec("task_execution", "run", Execution, {"plan": "plan"}, P1,
-              ("preflight",), "CREATE", "CHECKPOINT",
+              ("preflight",), "CREATE", "CHECKPOINT", version="3",
               handler="trajectory_pipeline.orchestration.plugins.task_execution:run"),
     StageSpec("guardrail_flow", "archives_gate", Gate, P1, allow_continue=True,
               handler="trajectory_pipeline.orchestration.plugins.guardrail_flow:archives_gate"),
@@ -132,16 +133,16 @@ DELIVERY_SPECS = (
 )
 SPECS = DELIVERY_SPECS + (
     StageSpec(SYNTH, "build_native", Strict, P1, {"native_root": "native_set"},
-              REVIEW, "CREATE", "REUSE", version="2", handler=BUILD + "build_native"),
+              REVIEW, "CREATE", "REUSE", version="3", handler=BUILD + "build_native"),
     StageSpec("evaluation", "native_audit", NativeAudit, P1 | {"native_root": "native_set"},
               {"report": "native_report", "events": "event_audit", "trajectories": "trajectory_audit"},
               REVIEW + ("build_native",), "CREATE", "RECONCILE",
-              version="2", handler=EVAL + "native_audit"),
+              version="3", handler=EVAL + "native_audit"),
     StageSpec(SYNTH, "build_native_views", Strict, {"native_root": "native_set"}, P3 | T,
-              ("build_native",), "CREATE", "CHECKPOINT", version="2", handler=BUILD + "build_native_views"),
+              ("build_native",), "CREATE", "CHECKPOINT", version="3", handler=BUILD + "build_native_views"),
     StageSpec("evaluation", "native_scout", Judge, {"native_root": "native_set"} | T,
               SCOUT | {"candidates": "candidates", "stats": "scout_stats"},
-              ("build_native_views", "native_audit"), "CREATE", "RECONCILE", version="2", handler=EVAL + "native_scout"),
+              ("build_native_views", "native_audit"), "CREATE", "RECONCILE", version="3", handler=EVAL + "native_scout"),
 ) + MAINTENANCE + GOLDEN
 REGISTRY = {(spec.plugin, spec.stage): spec for spec in SPECS}
 NATIVE_SCOUT_DELIVERY_SPECS = tuple(REGISTRY[key] for key in (

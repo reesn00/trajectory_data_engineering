@@ -368,12 +368,16 @@ class TestOnRealArchives:
         # 于是每加一个，老档的覆盖数就少一个。把它写成常数 3 的话，
         # 每次加字段都要有人想起来 +1，而那一天多半是想不起来——
         # 于是红的是这条测试，它却指向了错的地方。
-        _NEW_OPTIONAL = frozenset({"executor_mode", "llm_calls", "system_prompt"})
-        expected = _keys_of(ORCH_SRC, "to_json")
+        # 条件展开的字段不会被 _keys_of 读取，仅在对应的 Hermes 存档中出现。
+        conditional = {"event_manifest", "retrieval"}
+        _NEW_OPTIONAL = frozenset({"executor_mode", "llm_calls", "system_prompt"}) | conditional
+        expected = _keys_of(ORCH_SRC, "to_json") | conditional
         seen: set[str] = set()
         for p in _real_archives():
             doc = json.loads(p.read_text(encoding="utf-8"))
             extra = set(doc) - expected
+            if "retrieval" in doc:
+                assert doc["retrieval"]["flow"] == doc["event_manifest"]["flow"] == "hermes-retrieval-1"
             assert not extra, f"{p.name} 出现契约之外的顶层字段：{extra}"
             seen |= set(doc)
         # 至少覆盖到契约里的一大半字段，否则这条断言在残档上也是空的

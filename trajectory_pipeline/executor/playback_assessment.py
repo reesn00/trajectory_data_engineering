@@ -24,31 +24,33 @@ def requested_scope(prompt: str) -> str:
     return "series"
 
 
-def _directory(page, title):
+def directory_size(page: dict, title: str) -> int | None:
+    """Return the contiguous episode count evidenced by the target's directory."""
     body = page.get("body_text") or ""
     if not title or title not in (page.get("page_title") or "") or title not in body:
-        return False
+        return None
     # 选集总数须与展开入口相互印证，避免用页尾其他剧目的“集全”标签。
     section = re.split(r"猜你喜欢|相关推荐|为你推荐|精彩短视频", body.split(title, 1)[1][:300])[0]
-    if re.search(r"选集\s+([1-9]\d{0,2})集全\s+(?:第\d+部\s+)*1\s+2\s+(?:\d+\s+)*查看全部[（(]\1[）)]", section):
-        return True
+    count = re.search(r"选集\s+([1-9]\d{0,2})集全\s+(?:第\d+部\s+)*1\s+2\s+(?:\d+\s+)*查看全部[（(]\1[）)]", section)
+    if count:
+        return int(count[1])
     match = re.search(r"正在播放\s*《" + re.escape(title) + r"》\s*第\d+集\s+"
                       r"((?:\d+-\d+\s+){2,})(?=\d+\s)", body)
     if not match:
-        return False
+        return None
     end = 0
     for left, right in re.findall(r"(\d+)-(\d+)", match[1]):
         if int(left) != end + 1 or int(right) < int(left):
-            return False
+            return None
         end = int(right)
-    return True
+    return end
 
 
 def coverage(page: dict, title: str, scope: str) -> str:
     """Report only the scope supported by the observed player page."""
     if scope == "series":
         return "partial"
-    if scope in ("directory", "legacy") and _directory(page, title):
+    if scope in ("directory", "legacy") and directory_size(page, title):
         return "episode_directory"
     return "partial" if scope == "directory" else "current_playback"
 

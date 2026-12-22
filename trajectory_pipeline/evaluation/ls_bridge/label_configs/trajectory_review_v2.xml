@@ -53,7 +53,7 @@
        成孤儿（服务端不校验 from_name ⇒ 不报错，但可能在下次编辑提交时
        被丢掉）。控件在、值为空 ⇒ region 不孤儿，标注员的修正稿仍
        留在 annotation 里。-->
-  <Header value="══ OpenAI 视图 ══  P3 openai function-calling 训练视图（可改，提交后修正稿存入标注）"/>
+  <Header value="══ OpenAI 视图 ══  对话与工具调用（可改，提交后修正稿存入标注）"/>
   <TextArea name="openai_view" toName="task_anchor" editable="true" rows="16"
             value="$openai_text"/>
 

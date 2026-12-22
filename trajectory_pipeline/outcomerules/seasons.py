@@ -25,6 +25,16 @@ def _number(raw):
     return digits.index(raw) if len(raw) == 1 and raw in digits else 0
 
 
+def episode_matches(prompt: str, heading: str) -> bool:
+    """Check a numbered episode request against the current player title."""
+    pattern = rf"第\s*({_NUM}|\d{{3,4}})\s*集"
+    requested = {_number(n) for n in re.findall(pattern, prompt)}
+    if not requested:
+        return True
+    observed = {_number(n) for n in re.findall(pattern, heading)}
+    return len(requested) == 1 and requested == observed and 0 not in requested
+
+
 def season_targets(prompt: str) -> tuple[int, ...]:
     """Expand one explicit season count or contiguous season interval."""
     spans = list(_SPAN.finditer(prompt))

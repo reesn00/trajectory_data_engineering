@@ -84,6 +84,19 @@ def select_entries(candidates: list[Candidate], hosts: set[str], title: str,
     return sorted((c for _, c in entries), key=lambda c: c.rank)
 
 
+def search_results(search_id: str, query: str, candidates: list[Candidate], hosts: set[str]) -> dict:
+    """Expose observed labels without assigning neighbouring snippets to untitled links."""
+    rows = []
+    seen = set()
+    for item in candidates:
+        if item.rank in seen or not _allowed(item.url, hosts):
+            raise ValueError("Invalid retrieval candidate")
+        seen.add(item.rank)
+        rows.append(dict(candidate_id=item.rank, title=item.text, host=item.host,
+                         url=item.url, eligible=True))
+    return dict(search_id=search_id, query=query, candidates=rows)
+
+
 def same_search_page(requested: str, landed: str) -> bool:
     """Require the original engine and query even after a redirect."""
     try:

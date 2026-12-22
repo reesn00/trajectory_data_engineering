@@ -80,6 +80,8 @@ def plan(config: Config) -> Plan:
             params.pop("purpose")
         if spec.stage == "run" and params.get("workers") == 1:
             params.pop("workers")
+        if spec.stage == "run" and params.get("engine") is None:
+            params.pop("engine", None)
         if spec.stage == "run" and params.get("hermes_usd_per_million") is None:
             params.pop("hermes_usd_per_million", None)
         if spec.stage == "run" and params["executor_mode"] == "agent":

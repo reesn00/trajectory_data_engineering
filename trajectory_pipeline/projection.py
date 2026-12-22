@@ -27,6 +27,7 @@ import assembler**；T 也不该反向依赖 evaluation。两边都挂不了，�
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Mapping, Sequence
 
@@ -50,9 +51,58 @@ def _plain_action_name(content: str) -> str:
     return rest.split("(", 1)[0].strip()
 
 
+def message_digest(messages: list[dict]) -> str:
+    """Bind the OpenAI fields used for supervision to the actual request prefix."""
+    normalized = []
+    for m in messages:
+        # Hermes 在下一轮请求中重排参数键并压缩空格。只在摘要中规范化，原始调用不改写。
+        calls = [[c["id"], c["function"]["name"], json.loads(c["function"]["arguments"])]
+                 for c in m.get("tool_calls") or []]
+        normalized.append([m["role"], m.get("content") or "", m.get("tool_call_id"), calls])
+    return hashlib.sha256(json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def session_steps(messages: list, tools: list, inputs: list, *, blocked: set | None = None) -> list[tuple]:
+    """Verify the model-visible prefix and offered tools at every request."""
+    declared = {t["function"]["name"] for t in tools}
+    if (len(messages) < 3 or messages[0]["role"] != "system"
+            or messages[1]["role"] != "user" or not messages[1]["content"]
+            or messages[-1]["role"] != "assistant" or messages[-1].get("tool_calls")
+            or len(declared) != len(tools) or tool_declaration_problems(tools, [])):
+        raise ValueError("Invalid retrieval conversation")
+    steps = []
+    seen = set()
+    # Hermes 构造下一轮时会剥去工具调用前说明文字的首尾空白。只在核对请求时重现该处理。
+    stripped = [dict(m, content=(m.get("content") or "").strip())
+                if m.get("role") == "assistant" and m.get("tool_calls") else m for m in messages]
+    for i, req in zip(range(2, len(messages), 2), inputs, strict=True):
+        if req["length"] != i or (req["digest"] != message_digest(messages[:i])
+                                  and req["digest"] != message_digest(stripped[:i])):
+            raise ValueError("Model input differs from archived messages")
+        if i == len(messages) - 1:
+            break
+        action, reply = messages[i:i+2]
+        call, = action["tool_calls"]
+        fn = call["function"]
+        denied = bool(blocked and call["id"] in blocked and (
+            fn["name"] not in req["tools"] or tool_declaration_problems(tools, [action])))
+        if (not call["id"] or call["id"] in seen or action["role"] != "assistant"
+                or reply["role"] != "tool" or reply["tool_call_id"] != call["id"]
+                or not set(req["tools"]) <= declared or (not denied and (
+                    fn["name"] not in req["tools"] or tool_declaration_problems(tools, [action])))):
+            raise ValueError("Unpaired or unavailable retrieval action")
+        seen.add(call["id"])
+        receipt = {"error": reply["content"]} if denied else json.loads(reply["content"])
+        steps.append((call["id"], fn["name"], json.loads(fn["arguments"]), receipt))
+    if len(inputs) != len(steps) + 1:
+        raise ValueError("Missing final request")
+    return steps
+
+
 def projection_problems(
     messages: Sequence[Mapping[str, Any]],
     openai_messages: Sequence[Mapping[str, Any]],
+    *, native_ids: bool = False,
 ) -> list[str]:
     """逐条比对两段投影，返回不一致项（空列表 = 对齐）。
 
@@ -90,6 +140,7 @@ def projection_problems(
             f"动作数不一致：messages={len(plain_actions)} openai={len(fc_actions)}"
         )
 
+    ids = set()
     for seq, (pi, fi) in enumerate(zip(plain_actions, fc_actions)):
         pa = plain[pi]
         fa = fc[fi]
@@ -107,7 +158,14 @@ def projection_problems(
         fname = str((calls[0].get("function") or {}).get("name") or "") if calls else ""
         if pname != fname:
             problems.append(f"第 {seq} 步工具名不一致：{pname!r} vs {fname!r}")
-        if len(calls) == 1 and calls[0].get("id") != f"call_{seq}":
+        expected = f"call_{seq}"
+        if native_ids and len(calls) == 1:
+            expected = calls[0].get("id")
+            if not isinstance(expected, str) or not expected.strip() or expected in ids:
+                problems.append(f"第 {seq} 步原始 tool_call_id 为空或重复")
+            else:
+                ids.add(expected)
+        elif len(calls) == 1 and calls[0].get("id") != expected:
             problems.append(
                 f"第 {seq} 步 tool_call_id 不是 call_{seq}：{calls[0].get('id')!r}"
             )
@@ -129,9 +187,9 @@ def projection_problems(
         else:
             if str(pobs.get("content") or "") != str(fobs.get("content") or ""):
                 problems.append(f"第 {seq} 步观察文本不一致")
-            if fobs.get("tool_call_id") != f"call_{seq}":
+            if fobs.get("tool_call_id") != expected:
                 problems.append(
-                    f"第 {seq} 步观察的 tool_call_id 不是 call_{seq}"
+                    f"第 {seq} 步观察的 tool_call_id 不是 {expected}"
                 )
 
     def _closing_of(items, *, action_key):

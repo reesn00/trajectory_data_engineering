@@ -7,6 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from trajectory_pipeline.assembler.task_trajectory import task_record, task_view
+from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.evaluation.batch.asserts import STATUS_FAIL, STATUS_UNTESTABLE, assert_run
 from trajectory_pipeline.evaluation.golden.signatures import is_human_signature
 from trajectory_pipeline.evaluation.scorers import thresholds
@@ -14,6 +16,8 @@ from trajectory_pipeline.evaluation.scorers.d10_scorer import D10Case
 from trajectory_pipeline.evaluation.trajectory_eval import bridge, gold as goldmod, parse, report, states
 from trajectory_pipeline.evaluation.trajectory_eval.record import TrajectoryRecord
 from trajectory_pipeline.executor.hermes_player import preroll_visible, verified_playback
+from trajectory_pipeline.executor.retrieval import answer_issues, answer_urls
+from trajectory_pipeline.executor.retrieval_worker import OPERATIONS
 from trajectory_pipeline.native_traces import project_run, rejection, verified_assessment
 from trajectory_pipeline.outcomerules.seasons import season_summary
 from trajectory_pipeline.outcomerules import minimum_output_urls, reported_urls, task_conclusion
@@ -27,7 +31,7 @@ def constrain_blind_verdict(record: dict, verdict: Mapping[str, str]) -> dict:
         raise ValueError("Expected target evidence")
     evidence = ctx["evidence"]
     receipts = [json.loads(m["content"]) for m in record["messages"] if m["role"] == "tool"]
-    last = receipts[-1] if receipts else {}
+    last = next((r for r in reversed(receipts) if "url" in r), {})
     page = evidence.get("final") or evidence.get("initial") or {}
     observed = next((r for r in reversed(receipts) if "snapshot" in r), {})
     reasons = []
@@ -98,6 +102,9 @@ def _site(record, ctx, match, llm_client):
 
 def _node_sample(record):
     steps = parse.steps_of(record.messages)
+    if record.surface == RETRIEVAL:
+        steps = tuple(replace(s, index=i) for i, s in enumerate(
+            s for s in steps if s.tool == "site_navigate" or s.tool in OPERATIONS))
     observations = tuple(_observation(step) for step in steps)
     sample = bridge._trajectory_sample(record, steps, record.surface, native_observations=observations)
     return steps, observations, sample
@@ -238,6 +245,20 @@ def _run_metrics(source, run, nodes, rows, gold, split, reasons):
     business_success = bool(accepted_targets and conclusion.is_success) and (
         minimum is None or len(reported_urls(conclusion.outcome.get("report") or {})) >= minimum
     )
+    quality = None
+    state = run.get("retrieval") or {}
+    if state.get("flow") == RETRIEVAL:
+        answer = state.get("answer") or ""
+        issues = list(dict.fromkeys(state["issues"] + answer_issues(answer, state["facts"])))
+        verified = {node["meta"]["execution"]["player_url"]
+                    for node, assessment in zip(nodes, assessments, strict=True)
+                    if node["meta"]["execution"]["success"] and assessment and not assessment["review_reason"]}
+        if answer_urls(answer) - verified:
+            issues.append("unconfirmed_link")
+        quality = dict(complete=bool(answer.strip()), sessions=len(state["sessions"]),
+                       termination=state["termination"], issues=issues, urls=sorted(answer_urls(answer)))
+        business_success = bool(verified and conclusion.is_success and not issues
+                                and len(quality["urls"]) >= (minimum or 1))
     delivery = None
     if (run.get("run_config") or {}).get("season_targets"):
         verified = {node["meta"]["execution"]["index"] for node in nodes
@@ -246,11 +267,11 @@ def _run_metrics(source, run, nodes, rows, gold, split, reasons):
         business_success = bool(conclusion.is_success and delivery.get("complete")
                                 and delivery == (run.get("ledger") or {}).get("season_delivery"))
     preview = any(node["meta"]["execution"]["fixture"] for node in nodes)
-    blocked = any(v["status"] == STATUS_FAIL for v in checks.values())
+    blocked = any(v["status"] == STATUS_FAIL for v in checks.values()) or bool(quality and quality["issues"])
     incomplete = (not passed or not business_success or preview
                   or any(v["status"] == STATUS_UNTESTABLE for v in checks.values()))
     return {"source": source, "task_id": run["task_id"], "run_id": run.get("run_id", ""),
-            "nodes": len(rows), "preview": preview, "verified_targets": passed,
+            "nodes": len(rows), "preview": preview, "verified_targets": passed, "answer_quality": quality,
             "accepted_targets": accepted_targets, "season_delivery": delivery,
             "training": sum(not ctx["fixture"] for ctx in accepted),
             "rejected": len(nodes) - len(accepted), "business_success": business_success,
@@ -303,6 +324,8 @@ def evaluate_paths(paths: Sequence[Path], *, records: Sequence[dict],
     for path in paths:
         run = json.loads(path.read_text("utf-8"))
         if has_native(run):
+            if run.get("retrieval", {}).get("flow") == RETRIEVAL:
+                task_view(task_record(path, run))
             archives[path.name] = run
     return evaluate_runs(archives, records=records, gold=gold, llm_client=llm_client)
 

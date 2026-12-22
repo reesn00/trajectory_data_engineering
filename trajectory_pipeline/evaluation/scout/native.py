@@ -139,6 +139,7 @@ def write_native_scout(records: Sequence[TrajectoryRecord], folder: Path, *,
 
     counter.update(llm_failure_total=failures, llm_circuit_open=int(circuit_open))
     meta = {
+        "score_scope": "admitted_targets",
         "judgement_trustworthy": (
             not circuit_open and counter["quarantine_llm"] != len(records)
             and all(row["scores"][0]["cause"] != CAUSE_NO_CLIENT for row in overview)

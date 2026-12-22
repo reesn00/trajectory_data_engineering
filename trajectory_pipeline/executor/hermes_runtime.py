@@ -14,12 +14,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import uuid4
 
+from trajectory_pipeline.common.task_events import RETRIEVAL, allowed_entry as _allowed
 from trajectory_pipeline.executor import task_events
 from trajectory_pipeline.executor.agent_env import collect_runtime_env, render_env_block
 from trajectory_pipeline.executor.hermes_checkpoint import write_snapshot
+from trajectory_pipeline.executor.hermes_channel import serve_worker
 
 HERMES_REVISION = "b692dd169daf51821ea42d57d12e4f5aa5402f41"
 PLUGIN_VERSION = "1.2.2"
@@ -87,11 +88,17 @@ class HermesRuntime:
         return self._failures >= self.failure_limit
 
     async def run(self, job: dict[str, Any]) -> dict[str, Any]:
-        if not _allowed(job["url"], self.allowed_hosts):
+        retrieval = job.get("node") == "retrieval"
+        if retrieval:
+            job = dict(job)
+            handler = job.pop("_handler")
+            if not task_events.current() or "url" in job:
+                raise ValueError("Retrieval requires a task journal and no preselected URL")
+        elif not _allowed(job["url"], self.allowed_hosts):
             raise ValueError("入口超出授权范围")
         node = job.get("node", "aggregator")
         seconds = float(job.get("seconds", 90))
-        if (node not in ("player", "aggregator") or job.get("probe")
+        if (node not in ("player", "aggregator", "retrieval") or job.get("probe")
                 or not math.isfinite(seconds) or seconds <= 0):
             raise ValueError("Invalid Hermes job")
         wait_s = float(job.get("wait_s", 180))
@@ -106,12 +113,21 @@ class HermesRuntime:
                     raise ValueError("Invalid Hermes recovery directory")
                 uid = uuid4().hex
                 path = folder.resolve() / (uid + ".json")
-                # Hermes 在 Worker 内自建 system prompt，执行前在父进程采集一次环境块下发。
-                request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path),
-                               env_block=render_env_block(collect_runtime_env()))
+                request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path))
+                if not retrieval:
+                    request["env_block"] = render_env_block(collect_runtime_env())
                 if events := task_events.current():
                     with events.worker(request, path) as result:
                         request["event_path"] = str(path.with_suffix(".events.jsonl"))
+                        if retrieval:
+                            async def respond(call, name, payload):
+                                pending, = result["flush"]()
+                                if (pending["name"] != name or pending.get("original_call_id") != call
+                                        or pending["actor"] != "hermes"):
+                                    raise ValueError("Unbound controller request")
+                                return await handler(uid, pending, payload)
+
+                            request["_handler"] = respond
                         result["trace"] = await self._run_node(request, path, seconds)
                         return result["trace"]
                 return await self._run_node(request, path, seconds)
@@ -125,7 +141,9 @@ class HermesRuntime:
             "meta": {"model": self.model, "status": "interrupted", "last_event": "starting"},
             "messages": [], "tools": [], "llm_calls": [],
         }
-        trace["meta"]["entry_url"] = job["url"]
+        if job["node"] == "retrieval":
+            trace["tool_surface"] = RETRIEVAL
+        trace["meta"]["entry_url"] = job.get("url")
         write_snapshot(path, trace)
         try:
             # Leave time for the parent to archive the partial trace before the site deadline.
@@ -151,7 +169,7 @@ class HermesRuntime:
             if not self.circuit_open:
                 self._failures = 0
         trace["meta"].update(
-            entry_url=job["url"],
+            entry_url=job.get("url", trace["meta"].get("entry_url")),
             elapsed_ms=round((time.monotonic() - started) * 1000),
             usage=usage_summary(trace["llm_calls"], self.rates),
             hermes_revision=HERMES_REVISION, plugin_version=PLUGIN_VERSION,
@@ -182,6 +200,8 @@ class HermesRuntime:
                 raise RuntimeError("Hermes 工具预检失败")
 
     async def _execute(self, job):
+        job = dict(job)
+        handler = job.pop("_handler", None)
         with TemporaryDirectory(prefix="tp-hermes-") as tmp:
             home = Path(tmp)
             (home / "SOUL.md").write_text(
@@ -193,6 +213,9 @@ class HermesRuntime:
             reader.mkdir(parents=True)
             shutil.copytree(self.plugin, reader.parent / "camofox")
             tool = "player_step" if job.get("node") == "player" else "read_aggregator"
+            if job.get("node") == "retrieval":
+                from trajectory_pipeline.executor.retrieval_worker import TOOLS
+                tool = ", ".join(TOOLS)
             (reader / "__init__.py").write_text("from _hermes_worker import _register as register\n")
             (reader / "plugin.yaml").write_text(
                 "name: p1reader\nkind: standalone\nversion: 1.0.0\n"
@@ -223,7 +246,8 @@ class HermesRuntime:
                         str(self.python.absolute()), "-B", "-c",
                         "from _hermes_worker import _serve; _serve()",
                         cwd=tmp, env=env, stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE if handler else asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL, limit=4194304,
                     )
                     break
                 except (BlockingIOError, InterruptedError):
@@ -232,7 +256,10 @@ class HermesRuntime:
                     await asyncio.sleep(0.1)
             try:
                 payload = dict(job, model=self.model, hosts=sorted(self.allowed_hosts))
-                await proc.communicate(json.dumps(payload).encode())
+                if handler:
+                    await serve_worker(proc, payload, handler)
+                else:
+                    await proc.communicate(json.dumps(payload).encode())
             finally:
                 if proc.returncode is None:
                     try:
@@ -246,14 +273,3 @@ class HermesRuntime:
                 cause = failure.read_text() if failure.exists() else str(proc.returncode)
                 raise RuntimeError(f"Hermes Worker 失败 ({cause})")
             return json.loads((home / "result.json").read_text(encoding="utf8"))
-
-
-def _allowed(url, hosts):
-    if not isinstance(url, str) or any(c.isspace() for c in url):
-        return False
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    return (parsed.scheme in {"http", "https"} and parsed.hostname in hosts
-            and parsed.username is None and "\\" not in url)

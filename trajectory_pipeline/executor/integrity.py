@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from trajectory_pipeline import outcomerules
+from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.executor import negative_rules
 from trajectory_pipeline.executor.archive import select_archives
 
@@ -347,7 +348,7 @@ def check_archive(
         wv = f"$.visits[{i}]"
         trace = visit.get("hermes_trace")
         native_actions = (isinstance(trace, Mapping)
-                          and trace.get("tool_surface") == "hermes-player-1"
+                          and trace.get("tool_surface") in ("hermes-player-1", RETRIEVAL)
                           and any(isinstance(m, Mapping) and m.get("role") == "tool"
                                   for m in trace.get("messages") or []))
         if not visit.get("steps") and not native_actions:

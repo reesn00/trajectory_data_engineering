@@ -15,7 +15,7 @@ from typing import Callable
 from .assembler.contracts import output_contract
 from .collection_clients import make_rationale_writer
 from .common.atomic import write_json_atomic
-from .common.task_events import VERSION as EVENT_VERSION, read_events
+from .common.task_events import RETRIEVAL, VERSION as EVENT_VERSION, read_events
 from .executor.archive import P1Archive, scan_credentials
 from .executor.batch import execute_batch, planned_task
 from .executor.browser.camofox_session import CamofoxSession
@@ -25,6 +25,7 @@ from .executor.hermes_runtime import HERMES_REVISION, PLUGIN_SHA256, HermesRunti
 from .executor.orchestrator import Orchestrator, RunConfig
 from .executor.plan import LoadedPlan
 from .executor.review_queue import auto_queue_path, dispatch_l6
+from .executor.steps.search import DEFAULT_ENGINE
 from .llm.client import CircuitBreaker, LLMClient, LLMConfig, probe
 from .perception.factory import build_perceptor
 from .storage.manifest import ArtifactManifest, TaskCheckpoint, TaskState
@@ -53,9 +54,11 @@ def _hosts(params):
 
 
 def _runtime_identity(params):
+    engine = {"engine": params["engine"]} if params.get("engine") else {}
     if params["executor_mode"] == "scripted":
-        return {"runtime": "scripted"}
+        return {"runtime": "scripted", **engine}
     return {"runtime": "hermes", "event_schema": EVENT_VERSION, "hosts": sorted(_hosts(params)),
+            "direct_flow": RETRIEVAL, **engine,
             **({"workers": params["workers"]} if params.get("workers", 1) != 1 else {}),
             "revision": HERMES_REVISION, "plugin_sha256": PLUGIN_SHA256,
             "usd_per_million": params.get("hermes_usd_per_million"),
@@ -142,6 +145,8 @@ async def _runtime(params, main, *, target=None):
     target = target or _target_runtime(params, main)
     breaker = CircuitBreaker(main.circuit_breaker_threshold)
     cfg = RunConfig(**params["budget"], executor_mode=params["executor_mode"],
+                    engine=params.get("engine") or DEFAULT_ENGINE,
+                    hermes_retrieval=target is not None,
                     discovery_path=params.get("discovery_path", "direct"),
                     max_per_host=1, stop_after_success=1)
     async with AsyncExitStack() as stack:

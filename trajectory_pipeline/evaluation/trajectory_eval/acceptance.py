@@ -206,6 +206,7 @@ def summarize(collection: dict, report: EvalReport, records: Sequence[dict]) -> 
         {key: run[key] for key in ("source", "task_id", "run_id", "verified_targets",
                                    "business_success", "task_branch", "training", "rejected", "accepted_targets")}
         | {"failures": run["execution"]["failures"]}
+        | ({"answer_quality": run["answer_quality"]} if run.get("answer_quality") else {})
         | ({"season_delivery": run["season_delivery"]} if run.get("season_delivery") else {})
         for run in summary["runs"]
     ]
@@ -216,6 +217,8 @@ def summarize(collection: dict, report: EvalReport, records: Sequence[dict]) -> 
         problems.append("unverified_playback")
     if any(not run["business_success"] for run in runs):
         problems.append("business_failure")
+    if any(run.get("answer_quality", {}).get("issues") for run in runs):
+        problems.append("invalid_task_answer")
     if any(run["preview"] for run in summary["runs"]):
         problems.append("preview_present")
     if summary["rejected"]:

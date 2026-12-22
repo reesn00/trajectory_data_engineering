@@ -24,6 +24,14 @@ class NodeCheckpoint:
         self.failed = False
         self._lock = Lock()
 
+    def request(self, request_id: str, messages: list[dict], tools: list[str]) -> None:
+        from trajectory_pipeline.projection import message_digest
+
+        inputs = self.trace["meta"]["inputs"]
+        inputs.append(dict(request_id=request_id, tools=list(tools), length=len(messages),
+                           digest=message_digest(messages)))
+        self.save("request", requests=len(inputs), api_request_id=request_id)
+
     def save(self, event: str, message: dict | None = None, **metadata: Any) -> None:
         # Hermes treats observer exceptions as nonfatal. A failed snapshot must still
         # prevent dispatch of another browser action and acceptance of this node.

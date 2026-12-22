@@ -214,7 +214,33 @@ class TaskEvents(_Journal):
         self.nodes.append(uid)
         params = {k: v for k, v in job.items() if k not in ("checkpoint", "env_block", "trajectory_id")}
         self.append(dict(kind="node_start", node_id=uid, name="dispatch", arguments=params))
-        result = {}
+        # Worker 在等待授权时暂停写入。先合并请求，再让父进程记录决定。
+        merged = 0
+        pending = {}
+        count = 0
+
+        def flush():
+            nonlocal merged, count
+            if fragment.is_symlink():
+                raise ValueError("Unsafe worker fragment")
+            rows = fragment.read_bytes().splitlines() if fragment.exists() else []
+            if len(rows) < merged:
+                raise ValueError("Worker event fragment truncated")
+            for i, raw in enumerate(rows[merged:], merged + 1):
+                row = json.loads(raw)
+                if row["node_id"] != uid or row.pop("seq") != i or row.pop("event_id") != f"e{i}":
+                    raise ValueError("Worker event sequence mismatch")
+                row["local_seq"] = i
+                if row["kind"] == "action_start":
+                    pending[row["action_id"]] = row
+                    count += row["actor"] == "hermes"
+                elif row["kind"] == "action_end":
+                    pending.pop(row["action_id"])
+                self.append(row)
+                merged = i
+            return list(pending.values())
+
+        result = {"flush": flush}
         try:
             yield result
         finally:
@@ -222,30 +248,17 @@ class TaskEvents(_Journal):
                 trace = result.get("trace")
                 if trace is None and checkpoint.is_file():
                     trace = json.loads(checkpoint.read_text("utf-8"))
-                self._merge_worker(uid, fragment, trace or {})
+                flush()
+                self._close_worker(uid, trace or {}, pending, count)
             except BaseException:
                 self.failed = True
                 raise
 
-    def _merge_worker(self, uid, fragment, trace):
-        if fragment.is_symlink() or (trace and trace.get("trajectory_id") != uid):
+    def _close_worker(self, uid, trace, pending, count):
+        if trace and trace.get("trajectory_id") != uid:
             raise ValueError("Worker event identity mismatch")
         status = trace.get("meta", {}).get("status", "interrupted")
         messages = trace.get("messages") or []
-        pending = {}
-        count = 0
-        rows = fragment.read_bytes().splitlines() if fragment.exists() else []
-        for i, raw in enumerate(rows, 1):
-            row = json.loads(raw)
-            if row["node_id"] != uid or row.pop("seq") != i or row.pop("event_id") != f"e{i}":
-                raise ValueError("Worker event sequence mismatch")
-            row["local_seq"] = i
-            if row["kind"] == "action_start":
-                pending[row["action_id"]] = row
-                count += row["actor"] == "hermes"
-            elif row["kind"] == "action_end":
-                pending.pop(row["action_id"])
-            self.append(row)
         expected = sum(len(m.get("tool_calls") or []) for m in messages)
         if status == "completed" and (pending or count != expected):
             raise ValueError("Incomplete worker events")
@@ -255,6 +268,7 @@ class TaskEvents(_Journal):
         # A skipped landing may never enter visits. Keep the original conversation independently.
         self.append(dict(kind="node_end", node_id=uid, name="node_result", status=status,
                          messages=messages, tools=trace.get("tools", []),
+                         inputs=trace.get("meta", {}).get("inputs", []),
                          requests=trace.get("llm_calls", []),
                          last_event=trace.get("meta", {}).get("last_event"),
                          error=trace.get("meta", {}).get("error_type")))
@@ -263,6 +277,7 @@ class TaskEvents(_Journal):
         assessments = [(v.get("hermes_trace") or {}).get("meta", {}).get("playback_assessment")
                        for v in run["visits"]]
         self.append(dict(kind="task_end", name="finalize", result={
+            **({"retrieval": run["retrieval"]} if run.get("retrieval") else {}),
             "playback_assessments": [item for item in assessments if item],
             "outcomes": run["outcomes"], "ledger": run["ledger"],
             "search_blocked": run["search_blocked"], "gatekeeper_events": run["gatekeeper_events"],
@@ -270,6 +285,7 @@ class TaskEvents(_Journal):
             "termination": self.stop_reason or "completed",
         }))
         return {**self.identity, "schema_version": VERSION, "path": "events/" + self.path.name,
+                **({"flow": run["retrieval"]["flow"]} if run.get("retrieval") else {}),
                 "count": self.seq, "sha256": self.digest.hexdigest(), "workers": self.nodes}
 
 

@@ -6,6 +6,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.executor.archive import scan_credentials
 from trajectory_pipeline.executor.hermes_pilot import _allowed, _player_report, _selection
 from trajectory_pipeline.executor.hermes_player import verified_playback
@@ -64,6 +65,9 @@ def project_run(run: dict, source: str = "") -> list[dict[str, Any]]:
                                              "referrals")},
             }
             if role == "target":
+                if run.get("retrieval", {}).get("flow") == RETRIEVAL:
+                    context.update(flow=RETRIEVAL, user_prompt=run["user_prompt"],
+                                   facts=run["retrieval"]["facts"], issues=run["retrieval"]["issues"])
                 if meta.get("season_target") in (cfg.get("season_targets") or []):
                     context["minimum"] = 1
                 reference = search_reference(run, node)
@@ -196,9 +200,16 @@ def _validate(record, *, playback_only):
         role = ctx["role"]
         if not ctx["trusted"] or ctx["blocked"]:
             return "untrusted_run"
+        surface = ctx.get("flow", _SURFACES[role])
         if (record["task_id"] != ctx["task_id"] or record["title"] != ctx["title"]
-                or record["tool_surface"] != _SURFACES[role]):
+                or record["tool_surface"] != surface):
             return "identity_mismatch"
+        if surface == RETRIEVAL:
+            from trajectory_pipeline.retrieval_traces import check_site
+
+            if not _allowed(ctx["url"], ctx["hosts"]):
+                return "host_scope"
+            return check_site(record, ctx, [urlsplit(ctx["url"]).hostname], playback_only)
         tool, = record["tools"]
         expected = "player_step" if role == "target" else "read_aggregator"
         if (tool["type"] != "function" or tool["function"]["name"] != expected

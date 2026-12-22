@@ -4,16 +4,25 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.evaluation.trajectory_eval.record import parse_record, validate_record
 from trajectory_pipeline.executor.hermes_access import BARRIERS, environment_signal
 from trajectory_pipeline.executor.hermes_pilot import _answer
 from trajectory_pipeline.executor.hermes_player import INIT_FAILURES, wrong_content
 from trajectory_pipeline.executor.hermes_routes import candidate_conflict
+from trajectory_pipeline.executor.retrieval_worker import OPERATIONS
 from trajectory_pipeline.native_traces import rejection, verified_assessment
+from trajectory_pipeline.retrieval_traces import session_steps
 
 
 def _steps(node):
     messages = node["messages"]
+    if node.get("tool_surface") == RETRIEVAL:
+        turns = session_steps(messages, node["tools"], node["meta"]["inputs"])
+        statuses = dict(node["meta"]["calls"])
+        actions = {**OPERATIONS, "site_navigate": "navigate"}
+        return [(dict(args, action=actions[name]), receipt, statuses[uid])
+                for uid, name, args, receipt in turns if name in actions]
     system, user, *turns, final = messages
     if (system["role"] != "system" or user["role"] != "user" or not turns
             or final["role"] != "assistant" or final.get("tool_calls")
@@ -51,9 +60,10 @@ def _decisions(steps):
             flags.append("after_stop")
         if status == "blocked":
             flags.append("blocked_request")
-        if action not in ("inspect", "click", "search", "verify") or set(args) - {"action", "ref"}:
+        if (action not in ("navigate", "inspect", "click", "search", "verify", "back", "scroll")
+                or set(args) - {"action", "ref", "direction", "url"}):
             flags.append("invalid_action")
-        if index == 0 and action != "inspect":
+        if index == 0 and action not in ("inspect", "navigate"):
             flags.append("missing_inspect")
         if action in ("click", "search"):
             ref = args.get("ref")
@@ -167,7 +177,10 @@ def grade_target(node: dict, *, following: dict | None, pool: set, business_succ
         return base
     issues = base["issues"]
     try:
-        answer = _answer(node["messages"][-1]["content"])
+        if node.get("tool_surface") == RETRIEVAL:
+            answer = {"reached": ctx["outcomes"][0]["report"]["matched"]}
+        else:
+            answer = _answer(node["messages"][-1]["content"])
         if not isinstance(answer, dict) or type(answer.get("reached")) is not bool:
             raise ValueError("Invalid final response")
     except (TypeError, ValueError, AttributeError):
@@ -203,7 +216,7 @@ def grade_target(node: dict, *, following: dict | None, pool: set, business_succ
     elif issues or cause == "agent_action":
         grade = "D"
     elif not rejected and business_success:
-        direct = [s["action"] for s in base["steps"]] == ["inspect", "verify"]
+        direct = [s["action"] for s in base["steps"]] in (["inspect", "verify"], ["navigate", "verify"])
         grade = "A" if direct and not ctx["index"] and not stats.get("recoveries") else "B"
     elif negative or (cause in ("environment_incompatible", "initialization_failure", "media_stalled")
                       and answer.get("reached") is False):

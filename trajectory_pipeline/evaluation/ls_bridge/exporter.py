@@ -55,6 +55,7 @@ from trajectory_pipeline.evaluation.scout.types import (
 from trajectory_pipeline.judgement_causes import llm_unanswered as _llm_unanswered
 from trajectory_pipeline.projection import (
     projection_problems,
+    session_steps,
     tool_declaration_problems,
 )
 from trajectory_pipeline.storage.read_p3 import read_views
@@ -395,6 +396,10 @@ def render_openai_text(openai: Any) -> str:
     """
     # 解包:dict 形态 → 取出 messages list 与 tools 段
     tools: Any = None
+    if isinstance(openai, dict) and openai.get("previous_sessions"):
+        segments = [*openai["previous_sessions"], {k: openai[k] for k in ("tools", "messages")}]
+        return "\n\n".join(f"══ 独立会话 {i} ══\n{render_openai_text(session)}"
+                           for i, session in enumerate(segments, 1))
     if isinstance(openai, dict):
         tools = openai.get("tools")
         openai = openai.get("messages")
@@ -690,10 +695,26 @@ def export_trajectory_one(
     openai_messages = (
         openai.get("messages") if isinstance(openai, Mapping) else openai
     )
+    retrieval = views.get("schema_version") == "task-view.v3"
     problems = projection_problems(
         plain if isinstance(plain, list) else [],
         openai_messages if isinstance(openai_messages, list) else [],
+        native_ids=retrieval,
     )
+    if retrieval:
+        try:
+            meta = views["meta"]
+            previous = openai.get("previous_sessions", [])
+            if [s["session_id"] for s in previous] != meta["retrieval"]["sessions"][:-1]:
+                problems.append("前序会话次序不一致")
+            for session in previous:
+                if session["status"] == "completed":
+                    session_steps(session["messages"], session["tools"], session["inputs"])
+            session_steps(openai_messages, openai["tools"], meta["inputs"])
+            if openai_messages[-1]["content"] != meta["retrieval"]["answer"]:
+                problems.append("整轮答复与归档不一致")
+        except (TypeError, KeyError, ValueError, IndexError, AttributeError) as exc:
+            raise ProjectionMismatch("原生对话校验失败") from exc
     # 旧档可能没有 tools 段；有则按声明核对真实调用（Q-A1）。
     tools = openai.get("tools") if isinstance(openai, Mapping) else None
     if isinstance(tools, list):
@@ -727,7 +748,8 @@ def export_trajectory_one(
         "tags": tags,
         "tags_text": ", ".join(tags) if tags else "无",
         "audit_text": _render_trajectory_audit_text(record, bucket),
-        "scorecard_text": render_scorecard_text(scorecard),
+        "scorecard_text": ("仅评估入选站点，整轮结论见审计记录。\n" if retrieval else "")
+                          + render_scorecard_text(scorecard),
         "risk_hints_text": render_risk_hints(scorecard),
         # 轨迹**只展示 openai 视图**（P3 function-calling 训练视图）：
         # 它含 tools 备选声明 + 结构化 tool_calls，是 messages 段的**超集**

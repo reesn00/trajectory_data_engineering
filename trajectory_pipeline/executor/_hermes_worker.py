@@ -232,7 +232,15 @@ def _run(job):
 
 def _serve() -> None:
     try:
-        trace = _run(json.loads(sys.stdin.buffer.read()))
+        job = json.loads(sys.stdin.buffer.readline())
+        if job.get("node") == "retrieval":
+            # Hermes 和插件的普通输出不能混入父进程的逐行应答协议。
+            pipe, sys.stdout = sys.stdout.buffer, sys.stderr
+            from trajectory_pipeline.executor.retrieval_worker import run_retrieval
+
+            trace = run_retrieval(job, pipe)
+        else:
+            trace = _run(job)
         write_snapshot(Path("result.json"), trace)
     except Exception as exc:
         Path("failure.txt").write_text(type(exc).__name__, encoding="utf8")

@@ -975,6 +975,14 @@ class PlayerSession:
             if time.monotonic() + PROBE_WAIT_S >= self.deadline:
                 raise ValueError("deadline_exhausted")
             _ok(self._invoke("press", {"key": "Enter"}, self.browser.browser_press, "Enter", self.uid))
+        elif self.job.get("node") == "retrieval" and control[1]:
+            # 部分选集链接默认另开标签，Camofox 的点击回执仍指向目录页。
+            # 只在刚核对过 ref 和同站 href 后，使用原标签跟随该链接。
+            target = urljoin(self.last[1], control[1][len("- /url:"):].strip())
+            if "\\" in target or any(c.isspace() for c in target):
+                raise ValueError("无效站内地址")
+            _ok(self._invoke("follow_link", {"ref": ref, "url": target},
+                             self.browser.browser_navigate, target, self.uid))
         else:
             _ok(self._invoke("click", {"ref": ref}, self.browser.browser_click, ref, self.uid))
 
@@ -1174,7 +1182,18 @@ class PlayerSession:
 
     def _step(self, args):
         action = args["action"]
-        if set(args) - {"action", "ref"} or action not in ("inspect", "click", "search", "verify"):
+        explicit = self.job.get("node") == "retrieval"
+        if explicit and action == "navigate":
+            if self.steps != 1 or args != {"action": "navigate", "url": self.job["url"]}:
+                raise ValueError("入口与授权不符")
+            action = "inspect"
+        elif explicit and self.last is None:
+            raise ValueError("请先打开授权网址")
+        elif explicit and action in ("scroll", "back"):
+            if (set(args) != ({"action", "direction"} if action == "scroll" else {"action"})
+                    or (action == "scroll" and args["direction"] not in ("up", "down"))):
+                raise ValueError("无效页面操作")
+        elif set(args) - {"action", "ref"} or action not in ("inspect", "click", "search", "verify"):
             raise ValueError("未授权动作")
         if time.monotonic() >= self.deadline:
             raise ValueError("deadline_exhausted")
@@ -1202,6 +1221,15 @@ class PlayerSession:
             if self._init_phase(page) or self._waiting(page, snapshot) or (
                     not page["video_tag_count"] and "正在播放" in page.get("body_text", "")):
                 key, page, snapshot, extra["wait_polls"] = self._wait_for_content(key, page, snapshot)
+        elif action in ("scroll", "back"):
+            if self.read_only_page or self._waiting(page, self.snapshot):
+                raise ValueError("仅允许观察播放器")
+            if action == "scroll":
+                _ok(self._invoke("scroll", {"direction": args["direction"]},
+                                 self.browser.browser_scroll, args["direction"], self.uid))
+            else:
+                _ok(self._invoke("back", {}, self.browser.browser_back, self.uid))
+            key, page = self._page()
         elif action in ("click", "search"):
             if self._waiting(page, self.snapshot):
                 raise ValueError("仅允许观察播放器")
@@ -1303,7 +1331,8 @@ class PlayerSession:
             self.stats["steps"] = self.steps
             try:
                 result = self._step(args)
-                result["decision"] = self._decision(args["action"], result)
+                action = "inspect" if args["action"] == "navigate" else args["action"]
+                result["decision"] = self._decision(action, result)
             except Exception as exc:
                 self.closed = True
                 self.evidence["error"] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
