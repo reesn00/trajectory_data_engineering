@@ -15,6 +15,49 @@ uv sync --locked
 
 安装完成后，后三条命令可离线执行。`list-stages` 列出已注册阶段，`validate` 校验配置与依赖，最后一条应输出 `scope: native_delivery` 的 8 阶段计划。预演不启动浏览器、不调用模型，也不创建批次目录。
 
+## 单任务端到端验收
+
+[E2E-001](trajectory_pipeline/orchestration/configs/e2e_acceptance.yaml) 从 collect_delivery 复制，固定种子 107、1 个任务、Hermes、Camofox 和 tv.cctv.com。执行前准备常规采集所需的模型、浏览器和 Hermes 环境。每次真实执行使用新批次 ID。
+
+```powershell
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e run --batch-id e2e_demo_01 --judge
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e replay --batch-id e2e_demo_01
+```
+
+第一条命令会真实采集并额外将训练样本与动作说明发送给已配置模型做独立评判。去掉 `--judge` 可关闭额外调用。第二条命令只回放同配置的已有 E2E 批次，默认不联网。未调用裁判时软指标记为 REVIEW，回放不会重复产生真实播放证据。
+
+结果位于 `outputs/acceptance/<批次 ID>/<UTC 时间>/`。先看 `report.md` 的诊断与复测建议，程序读取 `report.json` 和 `findings.jsonl`。覆盖 7 项工程检查、10 项硬指标、5 项语义评分。4 分及以上通过，3 分或缺证须复核，1–2 分失败。退出码分别为 PASS 0、FAIL 1、REVIEW 2、BLOCKED 3。完整性或调用协议错误优先判失败，外部阻断不能算播放通过。
+
+采集在正式证据复核处暂停时，验收从已检查的原始存档独立组装测试副本。LS 仅做本地导出比对。验收通过后仍须按[运行手册](trajectory_pipeline/docs/运行手册.md)完成正式复核、评分及交付，禁止把测试目录的临时 Scout 结果当作正式评分。
+
+### Hermes 真实场景回归
+
+```powershell
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e suite
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e run --scenario search --batch-id e2e_search_09
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e replay --scenario search --batch-id e2e_search_09
+.\.venv\Scripts\python.exe -m trajectory_pipeline.orchestration.cli e2e suite --include search=e2e_search_09
+```
+
+第一条命令离线复核本地归档。第二条命令会访问网站并调用 Agent 模型，每次请用新批次 ID。后两条命令只回放。场景沿用 collect_delivery 的 Hermes 和 Camofox 配置，固定种子与授权主机。SC01 依据实际回执核验场景，网站行为可能变化，未出现目标路径时记 REVIEW。
+
+| 场景 | 核对内容 |
+|---|---|
+| directory、click | 选集目录与实测集数、点击选集后核对播放集数 |
+| login、paywall、preview | 登录门槛、付费限制、真实试看证据及受限时的答复 |
+| ad-main、ad-preview | 同次访问中先见广告，再分别确认正片或试看 |
+| wrong-video | 错误内容未被当作目标正片 |
+| search、rejected | 搜索输入和回车提交、错误控件请求被拒绝 |
+
+汇总报告保存在 outputs/acceptance/suite 下。默认回放 e2e_001、e2e_login_01（广告转正片）、e2e_login_03（登录限制）、e2e_search_08（站内搜索）和五份本机历史归档。历史证据通过 SHA-256 核对，只评指定行为，不能据此放行训练数据。缺少归档记 REVIEW，指纹不符记 FAIL。可重复使用 --include 指定不同场景的 E2E 批次。汇总按场景取最差断言，整体状态还包含完整 E2E 验收结果。
+
+- search 用 Bing 查找爱奇艺电视剧频道，授权 www.iqiyi.com、so.iqiyi.com 上的实测候选。Agent 在站内输入《武林外传》并提交。SC01 核对搜索框、输入和回车执行记录。H09 另行评估正片，H10 核对答复。
+- login 用种子 2 生成 E017《哪吒之魔童降世》，在优酷、芒果 TV、乐视和风行候选中检查实际访问限制。只出现导航登录、评论登录、付费或试看时保留 REVIEW。若遇登录墙，停止操作，不提交账号。可用 e2e run --scenario login 新建批次，再用 e2e suite --include login=批次ID 回放。
+
+新检索训练行采用 `search.v2`。组装时只补充空白工具调用消息，正文以「【合成动作说明】」标识。说明取自用户要求、前一条回执和当前调用参数。已有说明、工具参数、回执和最终回答保持原样。`native/supervision.jsonl` 记录原始空值、调用 ID、消息位置及样本指纹，验收目录的 `action_summaries.jsonl` 便于抽查。读取时先重算说明，再还原搜索投影并与 Hermes 原件核对。历史 `search.v1` 批次按原版本重建，不补写历史数据。
+
+原生审计和 Scout 读取同一训练行的站点动作及说明，播放和访问证据仍取自执行原件。验收核对整批训练指纹和逐目标指纹，并比对 LS 的 `openai_text`。正式 LS 交付前再次核对审计、Scout 和训练文件的目标指纹。训练内容变更后需重新判分，不能继承旧版语义分数。
+
 ## 选择批次配置
 
 `-c` 接受 [内置配置](trajectory_pipeline/orchestration/configs/) 的名称（省略 `.yaml`）或 YAML 文件路径。
@@ -58,7 +101,7 @@ Copy-Item trajectory_pipeline/orchestration/configs/collect_delivery.yaml output
 | `orchestration/run.json`、`orchestration/collection.json` | 阶段台账与采集台账 |
 | `orchestration/review.json` | 证据复核单。待复核时，阶段状态为 `paused` |
 | `events/<task>__<run>.jsonl`、`native/records.jsonl` | 任务事件流与每轮一条的完整回放，OpenAI 消息见 `openai` 字段 |
-| `native/nodes.jsonl`、`native/training.jsonl`、`native/supervision.jsonl` | Hermes 节点评估记录、原生训练消息与监督索引 |
+| `native/nodes.jsonl`、`native/training.jsonl`、`native/supervision.jsonl` | Hermes 原始节点、交付训练消息与监督索引 |
 | `native/preview.jsonl`、`native/quality.json` | 合格的测试样例与节点导出检查结果 |
 | `orchestration/p1_report.json`、`orchestration/native_audit.json` | P1 批次汇总与原生交付审计 |
 | `refined/`、`samples/`、`views/`、`task_views/`、`scout/` | 脚本交付的精炼结果、P2/P3/T 与 Scout 产物 |
@@ -83,4 +126,4 @@ Hermes 新批次使用[任务级事件流](trajectory_pipeline/docs/任务级事
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-模块边界、批次状态和数据来源见[架构总览](trajectory_pipeline/docs/架构总览.md)。抽样、执行、复核、上传 Label Studio 与恢复步骤见[运行手册](trajectory_pipeline/docs/运行手册.md)。评估口径见[在线视频场景 Rubric](trajectory_pipeline/evaluation/scorers/在线视频场景rubric.md)。
+模块边界、批次状态和数据来源见[架构总览](trajectory_pipeline/docs/架构总览.md)。抽样、执行、复核、上传 Label Studio 与恢复步骤见[运行手册](trajectory_pipeline/docs/运行手册.md)。原生审计并行输出 [Agent 轨迹 Rubric v2.0](trajectory_pipeline/evaluation/scorers/Agent原生轨迹质量与真实性v2.md) 的校准结果，放行仍沿用[在线视频场景 Rubric v1.6](trajectory_pipeline/evaluation/scorers/在线视频场景rubric.md)。

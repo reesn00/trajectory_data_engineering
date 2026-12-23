@@ -170,7 +170,19 @@ def run_retrieval(job: dict, pipe: BinaryIO) -> dict:
         last = json.loads(raw)
         if not last["decision"]["stop"]:
             allowed.extend(OPERATIONS)
-            if last.get("videos"):
+            search_refs = [option["ref"] for option in last["decision"]["options"]
+                           if option.get("action") == "search"]
+            if search_refs:
+                last["instruction"] = (
+                    f"站内搜索请调用 site_search，唯一参数 ref 取自当前搜索框 {search_refs}。"
+                    "工具会输入目标片名并按回车，无需再次导航或申请授权。"
+                )
+            elif last["decision"].get("reason") == "search_results":
+                last["instruction"] = (
+                    "站内检索已提交，不要重复搜索。按最新 options 使用 site_click 打开正片链接，"
+                    "结果尚未加载时用 site_inspect 重新观察。"
+                )
+            elif last.get("videos"):
                 last["instruction"] = "查看页面确认正片。需要验证播放时调用 verify_playback。"
         allowed.append("report_site_result")
         if name == "verify_playback" and last.get("verified"):
@@ -187,10 +199,12 @@ def run_retrieval(job: dict, pipe: BinaryIO) -> dict:
     _hermes_worker._register = register
     from run_agent import AIAgent
 
+    prompt = SYSTEM + "\n\nAgent应用：Hermes Agent\n" + job["env_block"]
+
     class RetrievalAgent(AIAgent):
         # Hermes 默认把开发环境和通用操作说明追加到 system_message。
         def _build_system_prompt(self, system_message=None):
-            return SYSTEM
+            return prompt
 
     base = os.environ["TRAJECTORY_LLM_BASE_URL"].rstrip("/")
     agent = RetrievalAgent(
@@ -208,7 +222,7 @@ def run_retrieval(job: dict, pipe: BinaryIO) -> dict:
     agent.tools = [schemas[name] for name in allowed]
     browser, = [m for k, m in list(sys.modules.items()) if k.endswith(".camofox_tools")]
     try:
-        result = agent.run_conversation(task_id=uid, system_message=SYSTEM, user_message=job["goal"])
+        result = agent.run_conversation(task_id=uid, system_message=prompt, user_message=job["goal"])
     finally:
         if player:
             browser.cleanup_task(uid)

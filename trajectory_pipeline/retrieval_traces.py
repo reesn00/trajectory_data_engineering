@@ -11,9 +11,19 @@ from trajectory_pipeline.executor.retrieval_worker import OPERATIONS, SYSTEM, TO
 from trajectory_pipeline.outcomerules.seasons import episode_matches
 
 
+def valid_system(prompt: str) -> bool:
+    """Accept the frozen legacy prompt or a bounded execution environment suffix."""
+    # Hermes trims the final newline on the wire. Preserve the actual archived bytes.
+    return prompt == SYSTEM or bool(re.fullmatch(
+        re.escape(SYSTEM) + r"\n\nAgent应用：Hermes Agent\n运行环境：\n"
+        r"- 系统：[\w .()+/-]{1,128}\n- 平台：[\w .()+/-]{1,128}\n"
+        r"- 终端：[\w .+-]{1,80}\n- 时间：\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00\n?", prompt))
+
+
 def session_steps(messages: list, tools: list, inputs: list, *, blocked: set | None = None) -> list[tuple]:
     """Enforce the retrieval contract on top of the model request checks."""
-    if (not messages or messages[0] != {"role": "system", "content": SYSTEM}
+    if (not messages or set(messages[0]) != {"role", "content"} or messages[0]["role"] != "system"
+            or not valid_system(messages[0]["content"])
             or TOOLS != {t["function"]["name"]: t["function"] for t in tools}):
         raise ValueError("Invalid retrieval instructions or tool definitions")
     steps = projection.session_steps(messages, tools, inputs, blocked=blocked)
@@ -101,6 +111,6 @@ def check_site(record: dict, ctx: dict, hosts: list, playback_only: bool) -> str
             return "visit_rejected"
         if (ctx["issues"] or meta["playback_assessment"]["judge_answer"] is not True
                 or meta["playback_assessment"]["review_reason"]
-                or answer_issues(messages[-1]["content"], ctx["facts"])):
+                or answer_issues(messages[-1]["content"], ctx["facts"], check_claims=False)):
             return "invalid_task_answer"
     return None

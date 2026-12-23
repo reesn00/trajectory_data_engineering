@@ -1,10 +1,10 @@
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from trajectory_pipeline.assembler.native import training_records
 from trajectory_pipeline.assembler.native_views import task_views as validated_views
 from trajectory_pipeline.common.atomic import write_json_atomic, write_text_atomic
 from trajectory_pipeline.evaluation.scout import io, policy
@@ -13,8 +13,10 @@ from trajectory_pipeline.evaluation.scout.types import DimensionScore, ScoutReco
 from trajectory_pipeline.evaluation.trajectory_eval import states
 from trajectory_pipeline.evaluation.trajectory_eval.native import scout_verdicts
 from trajectory_pipeline.evaluation.trajectory_eval.record import TrajectoryRecord, parse_record
+from trajectory_pipeline.evaluation.trajectory_eval.report import fingerprint
 from trajectory_pipeline.judgement_causes import CAUSE_DATA, CAUSE_LLM, CAUSE_NO_CLIENT, CAUSE_SCORED
 from trajectory_pipeline.native_traces import check_credentials
+from trajectory_pipeline.storage.read_training import training_rows
 
 BUCKET_FILES = {
     "positive": "positive_candidates.jsonl",
@@ -39,14 +41,14 @@ def select_targets(folder: Path, task_views: Sequence[Path]) -> list[TrajectoryR
     if views:
         raise ValueError("Unexpected T view identity")
     targets = []
-    for raw in training_records(folder):
+    for raw, sample in training_rows(folder):
         ctx = raw["meta"]["execution"]
         if ctx["role"] != "target":
             continue
         node = tasks.get(ctx["task_trajectory_id"], {}).get(raw["trajectory_id"])
         if node != {key: ctx[key] for key in ("role", "index", "url")}:
             raise ValueError("T view identity does not match Hermes target")
-        targets.append(parse_record(raw))
+        targets.append(replace(parse_record(raw), training_sample=sample))
     return targets
 
 
@@ -139,6 +141,8 @@ def write_native_scout(records: Sequence[TrajectoryRecord], folder: Path, *,
 
     counter.update(llm_failure_total=failures, llm_circuit_open=int(circuit_open))
     meta = {
+        "target_hashes": {r.trajectory_id: fingerprint(r.training_sample) for r in records
+                          if r.training_sample is not None},
         "score_scope": "admitted_targets",
         "judgement_trustworthy": (
             not circuit_open and counter["quarantine_llm"] != len(records)

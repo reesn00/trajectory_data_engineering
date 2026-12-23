@@ -5,14 +5,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from trajectory_pipeline.common.action_summaries import VERSION, restore
 from trajectory_pipeline.projection import restore_search_session
 
 
 def supervision_row(record: dict[str, Any], line: int, sample: dict[str, Any],
-                    projection: dict[str, Any] | None = None) -> dict[str, Any]:
+                    projection: dict[str, Any] | None = None, notes: dict | None = None) -> dict[str, Any]:
     ctx = record["meta"]["execution"]
     return dict(line=line, node_trace_id=record["trajectory_id"], trajectory_id=ctx["task_trajectory_id"],
                 **({"search_projection": projection} if projection else {}),
+                **({"action_summaries": notes} if notes else {}),
                 assistant_indices=[i for i, msg in enumerate(sample["messages"]) if msg["role"] == "assistant"])
 
 
@@ -49,13 +51,20 @@ def training_rows(folder: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any]
             if not isinstance(sample, dict) or set(sample) != set(payload) or not isinstance(labels, dict):
                 raise ValueError("Invalid training row")
             info = labels.get("search_projection")
+            notes = labels.get("action_summaries")
             restored = sample
+            if row.get("training_version") == VERSION:
+                if not info or not isinstance(notes, dict):
+                    raise ValueError("Missing training action summaries")
+                restored = restore(sample, trajectory_id, notes)
+            elif notes is not None or "training_version" in row:
+                raise ValueError("Unknown training version")
             if info:
-                session = dict(sample, session_id=trajectory_id, status="completed", inputs=record["meta"]["inputs"])
+                session = dict(restored, session_id=trajectory_id, status="completed", inputs=record["meta"]["inputs"])
                 original = restore_search_session(session, info)
                 restored = {key: original[key] for key in payload}
             if (row["line"] != line or restored != payload
-                    or labels != supervision_row(record, line, sample, info)):
+                    or labels != supervision_row(record, line, sample, info, notes)):
                 raise ValueError("Native record does not match its training row")
             yield record, sample
         if (next(training, None) is not None or next(supervision, None) is not None

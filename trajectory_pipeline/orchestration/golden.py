@@ -82,8 +82,10 @@ def verified_delivery(data):
 
 def verified_native_delivery(data: Path, purpose: str) -> str:
     """Restore a Hermes delivery and check its eligibility for the upload purpose."""
+    from trajectory_pipeline.common.action_summaries import VERSION
     from trajectory_pipeline.evaluation.scout.native import select_targets
     from trajectory_pipeline.evaluation.trajectory_eval.acceptance import reviewable_d5_vetoes
+    from trajectory_pipeline.evaluation.trajectory_eval.report import fingerprint
 
     layout = RunLayout(data)
     ledger = json.loads(tx.checked(layout.ledger))
@@ -149,6 +151,12 @@ def verified_native_delivery(data: Path, purpose: str) -> str:
         raise tx.Conflict("Untrusted Scout results")
     views = by_stage["build_native_views"]["task_views_root"]
     targets = select_targets(native.path, [tx.safe_path(data, name) for name in views.files])
+    target_hashes = {r.trajectory_id: fingerprint(r.training_sample) for r in targets}
+    current = any(r.get("training_version") == VERSION
+                  for r in json.loads(tx.checked(native.path / "quality.json"))["nodes"])
+    if current or "target_hashes" in audit["native"] or "target_hashes" in meta:
+        if audit["native"].get("target_hashes") != target_hashes or meta.get("target_hashes") != target_hashes:
+            raise tx.Conflict("Training sample changed between audit, Scout and LS")
     expected, units = {}, {}
     for record in targets:
         ctx = record.meta["execution"]

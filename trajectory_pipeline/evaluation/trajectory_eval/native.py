@@ -13,15 +13,17 @@ from trajectory_pipeline.evaluation.batch.asserts import STATUS_FAIL, STATUS_UNT
 from trajectory_pipeline.evaluation.golden.signatures import is_human_signature
 from trajectory_pipeline.evaluation.scorers import thresholds
 from trajectory_pipeline.evaluation.scorers.d10_scorer import D10Case
-from trajectory_pipeline.evaluation.trajectory_eval import bridge, gold as goldmod, parse, report, states
-from trajectory_pipeline.evaluation.trajectory_eval.record import TrajectoryRecord
+from trajectory_pipeline.evaluation.trajectory_eval import bridge, gold as goldmod, parse, report, rubric_v2, states
+from trajectory_pipeline.evaluation.trajectory_eval.record import TrajectoryRecord, parse_record
 from trajectory_pipeline.executor.hermes_player import preroll_visible, verified_playback
+from trajectory_pipeline.executor.claim_checks import claim_findings
 from trajectory_pipeline.executor.retrieval import answer_issues, answer_urls
 from trajectory_pipeline.executor.retrieval_worker import OPERATIONS
 from trajectory_pipeline.native_traces import project_run, rejection, verified_assessment
 from trajectory_pipeline.outcomerules.seasons import season_summary
 from trajectory_pipeline.outcomerules import minimum_output_urls, reported_urls, task_conclusion
 from trajectory_pipeline.sample_gate import has_native
+from trajectory_pipeline.storage.read_training import training_rows
 
 
 def constrain_blind_verdict(record: dict, verdict: Mapping[str, str]) -> dict:
@@ -101,6 +103,9 @@ def _site(record, ctx, match, llm_client):
 
 
 def _node_sample(record):
+    if record.training_sample is not None:
+        record = replace(record, messages=tuple(record.training_sample["messages"]),
+                         tools=tuple(record.training_sample["tools"]))
     steps = parse.steps_of(record.messages)
     if record.surface == RETRIEVAL:
         steps = tuple(replace(s, index=i) for i, s in enumerate(
@@ -249,13 +254,23 @@ def _run_metrics(source, run, nodes, rows, gold, split, reasons):
     state = run.get("retrieval") or {}
     if state.get("flow") == RETRIEVAL:
         answer = state.get("answer") or ""
-        issues = list(dict.fromkeys(state["issues"] + answer_issues(answer, state["facts"])))
+        # Keep retrospective entitlement reviews separate from historical execution failures.
+        structural = answer_issues(answer, state["facts"], check_claims=False)
+        issues = list(dict.fromkeys(state["issues"] + structural))
         verified = {node["meta"]["execution"]["player_url"]
                     for node, assessment in zip(nodes, assessments, strict=True)
                     if node["meta"]["execution"]["success"] and assessment and not assessment["review_reason"]}
         if answer_urls(answer) - verified:
             issues.append("unconfirmed_link")
+        claims = claim_findings(answer, state["facts"])
+        # A correction session can change the task answer without rewriting a training row.
+        for node, reason in zip(nodes, reasons, strict=True):
+            original = node["messages"][-1].get("content") if not reason else None
+            if original and original != answer:
+                claims.extend(dict(c, trajectory_id=node["trajectory_id"])
+                              for c in claim_findings(original, state["facts"]))
         quality = dict(complete=bool(answer.strip()), sessions=len(state["sessions"]),
+                       claims=claims,
                        termination=state["termination"], issues=issues, urls=sorted(answer_urls(answer)))
         business_success = bool(verified and conclusion.is_success and not issues
                                 and len(quality["urls"]) >= (minimum or 1))
@@ -319,7 +334,8 @@ def _calibration(nodes, rows, gold):
 
 
 def evaluate_paths(paths: Sequence[Path], *, records: Sequence[dict],
-                   gold: goldmod.GoldSet | None = None, llm_client: Any = None) -> report.EvalReport:
+                   gold: goldmod.GoldSet | None = None, llm_client: Any = None,
+                   training_root: Path | None = None) -> report.EvalReport:
     archives = {}
     for path in paths:
         run = json.loads(path.read_text("utf-8"))
@@ -327,12 +343,13 @@ def evaluate_paths(paths: Sequence[Path], *, records: Sequence[dict],
             if run.get("retrieval", {}).get("flow") == RETRIEVAL:
                 task_view(task_record(path, run))
             archives[path.name] = run
-    return evaluate_runs(archives, records=records, gold=gold, llm_client=llm_client)
+    return evaluate_runs(archives, records=records, gold=gold, llm_client=llm_client,
+                         training_root=training_root)
 
 
 def evaluate_runs(archives: Mapping[str, dict], *, records: Sequence[dict] | None = None,
                   gold: goldmod.GoldSet | Mapping | None = None, llm_client: Any = None,
-                  split: str = "calibration") -> report.EvalReport:
+                  split: str = "calibration", training_root: Path | None = None) -> report.EvalReport:
     """Evaluate the complete set of nodes in each archive, counting each run once."""
     if isinstance(gold, Mapping):
         gold = goldmod.parse_gold(gold)
@@ -348,13 +365,30 @@ def evaluate_runs(archives: Mapping[str, dict], *, records: Sequence[dict] | Non
         projected.extend(nodes)
     if records is not None and list(records) != projected:
         raise ValueError("Native records do not match selected archives")
-    result = bridge.evaluate_trajectories(projected, gold=gold, llm_client=llm_client, split=split)
+    scoring = projected
+    delivery = {}
+    if training_root is not None:
+        admitted = [n for n in projected if not n["meta"]["execution"]["fixture"] and not rejection(n)]
+        pairs = list(training_rows(training_root))
+        if [n for n, _ in pairs] != admitted:
+            raise ValueError("Scoring selection differs from training rows")
+        samples = {n["trajectory_id"]: sample for n, sample in pairs}
+        scoring = [replace(parse_record(n), training_sample=samples.get(n.get("trajectory_id")))
+                   for n in projected]
+        delivery = dict(training_hash=report.fingerprint(list(samples.values())),
+                        target_hashes={n["trajectory_id"]: report.fingerprint(sample) for n, sample in pairs
+                                       if n["meta"]["execution"]["role"] == "target"})
+    result = bridge.evaluate_trajectories(scoring, gold=gold, llm_client=llm_client, split=split)
     runs = []
+    shadow = []
+    labels = {g.gold_id: g for g in gold.usable_rows()} if gold and gold.valid else {}
     reasons = [rejection(node) for node in projected]
     for name, run, start, count in groups:
         span = slice(start, start + count)
         runs.append(_run_metrics(name, run, projected[span], result.trajectories[span],
                                  gold, split, reasons[span]))
+        audit = rubric_v2.audit_run(runs[-1], projected[span], result.trajectories[span], labels)
+        shadow.append(dict(audit, archive=report.fingerprint(run)))
     dimensions = {}
     for row in result.trajectories:
         for item in row.items():
@@ -362,6 +396,8 @@ def evaluate_runs(archives: Mapping[str, dict], *, records: Sequence[dict] | Non
             counts[item.state] += 1
     calibration = _calibration(projected, result.trajectories, gold)
     summary = {
+        **delivery,
+        "rubric_v2": rubric_v2.summarize(shadow),
         "d10_calibration": calibration, "execution": _execution_totals(projected, reasons),
         "runs": runs, "run_count": len(runs),
         "successful_runs": sum(r["business_success"] for r in runs),
@@ -374,4 +410,4 @@ def evaluate_runs(archives: Mapping[str, dict], *, records: Sequence[dict] | Non
     }
     return replace(result, model_metrics={"native": summary},
                    input_fingerprint=report.fingerprint({"inputs": result.input_fingerprint,
-                                                         "archives": archives}))
+                                                         "archives": archives, **delivery}))

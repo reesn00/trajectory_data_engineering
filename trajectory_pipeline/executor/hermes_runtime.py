@@ -114,8 +114,7 @@ class HermesRuntime:
                 uid = uuid4().hex
                 path = folder.resolve() / (uid + ".json")
                 request = dict(job, node=node, trajectory_id=uid, checkpoint=str(path))
-                if not retrieval:
-                    request["env_block"] = render_env_block(collect_runtime_env())
+                request["env_block"] = render_env_block(collect_runtime_env())
                 if events := task_events.current():
                     with events.worker(request, path) as result:
                         request["event_path"] = str(path.with_suffix(".events.jsonl"))

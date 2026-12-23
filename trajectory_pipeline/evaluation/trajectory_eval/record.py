@@ -91,6 +91,8 @@ class TrajectoryRecord:
     meta: Mapping[str, Any] = field(default_factory=dict)
     # 解析阶段丢掉的东西必须留证：静默过滤会让分母变小而看不出来。
     parse_findings: tuple[Finding, ...] = ()
+    # 交付文本只用于评分。to_json 保留执行原件，避免合成说明冒充当时的模型输入。
+    training_sample: Mapping[str, Any] | None = None
 
     # ── 派生 ──────────────────────────────────────────────────────
 

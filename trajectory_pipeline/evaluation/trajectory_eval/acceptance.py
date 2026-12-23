@@ -276,7 +276,7 @@ def inspect_batch(root: Path) -> dict[str, Any]:
             problems.append("export_mismatch")
             return failure
         records = inputs.load_records(Path(tmp) / "nodes.jsonl").records if metrics["nodes"] else []
-        report = native.evaluate_paths(paths, records=records)
+        report = native.evaluate_paths(paths, records=records, training_root=Path(tmp))
     result = summarize(collection, report, records)
     result["export"] = "verified" if folder.exists() else "projected_only"
     return result

@@ -76,6 +76,10 @@ def plan(config: Config) -> Plan:
             params = spec.params_schema.model_validate(params).model_dump()
         except ValidationError as exc:
             raise ValueError(f"{row.id}: 参数名、类型或范围错误") from exc
+        if spec.stage == "sample" and params.get("entry_query") is None:
+            params.pop("entry_query", None)
+        if spec.stage == "sample" and not params.get("login_check"):
+            params.pop("login_check", None)
         if spec.params_schema is golden_specs.ScoutUpload and params["purpose"] is None:
             params.pop("purpose")
         if spec.stage == "run" and params.get("workers") == 1:

@@ -15,6 +15,8 @@ PLUGINS = ("task_generation", "task_execution", "guardrail_flow", "trajectory_sy
 class Sample(Strict):
     n: PositiveInt
     seed: int
+    entry_query: str | None = Field(default=None, min_length=1, max_length=120)
+    login_check: bool = False
     out: str = "${run.root}/plan.json"
 
 
@@ -137,7 +139,7 @@ SPECS = DELIVERY_SPECS + (
     StageSpec("evaluation", "native_audit", NativeAudit, P1 | {"native_root": "native_set"},
               {"report": "native_report", "events": "event_audit", "trajectories": "trajectory_audit"},
               REVIEW + ("build_native",), "CREATE", "RECONCILE",
-              version="4", handler=EVAL + "native_audit"),
+              version="5", handler=EVAL + "native_audit"),
     StageSpec(SYNTH, "build_native_views", Strict, {"native_root": "native_set"}, P3 | T,
               ("build_native",), "CREATE", "CHECKPOINT", version="4", handler=BUILD + "build_native_views"),
     StageSpec("evaluation", "native_scout", Judge, {"native_root": "native_set"} | T,

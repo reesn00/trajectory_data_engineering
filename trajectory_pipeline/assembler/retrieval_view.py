@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from trajectory_pipeline.assembler.search_projection import project_search
+from trajectory_pipeline.common.browser_controls import observed_control
 from trajectory_pipeline.common.task_events import allowed_entry as _allowed
 from trajectory_pipeline.projection import SEARCH_VIEW, retrieval_plain
 from trajectory_pipeline.retrieval_traces import session_steps
@@ -29,6 +30,10 @@ def _validate_session(node, dispatched, calls):
             raise ValueError("Search result receipt changed")
 
 
+class ControlMismatch(ValueError):
+    """A browser operation conflicts with its parent tool call."""
+
+
 def _check_link(parent, action, previous, grant):
     ref = action["arguments"]["ref"]
     target = action["arguments"]["url"]
@@ -37,10 +42,44 @@ def _check_link(parent, action, previous, grant):
     if (parent["name"] != "site_click" or parent["arguments"] != {"ref": ref}
             or len(found) != 1 or found[0] + 1 >= len(lines)
             or not _allowed(target, {urlsplit(grant["url"]).hostname})):
-        raise ValueError("Unbound episode link")
+        raise ControlMismatch("Unbound episode link")
     href = lines[found[0] + 1].strip()
     if not href.startswith("- /url:") or target != urljoin(previous["url"], href[len("- /url:"):].strip()):
-        raise ValueError("Changed episode link")
+        raise ControlMismatch("Changed episode link")
+
+
+def _check_snapshot(parent, previous, fresh):
+    ref = parent["arguments"].get("ref")
+    if not isinstance(ref, str) or not re.fullmatch(r"e[0-9]+", ref):
+        raise ControlMismatch("无效控件 ref")
+    before = previous.get("snapshot")
+    control = observed_control(before, ref) if isinstance(before, str) else None
+    if not control or not isinstance(fresh, str) or observed_control(fresh, ref) != control:
+        raise ControlMismatch(f"{parent['name']} {ref} 操作前快照缺失或控件已变化")
+
+
+def _check_operations(parent, status, operations, title):
+    action = parent["name"]
+    if action not in ("site_click", "site_search"):
+        if operations:
+            raise ControlMismatch("Unexpected browser control operation")
+        return
+    if status == "blocked":
+        if operations:
+            raise ControlMismatch("Blocked control was executed")
+        return
+    ref = parent["arguments"].get("ref")
+    if action == "site_search":
+        expected = [("type", {"ref": ref, "text": title}), ("press", {"key": "Enter"})]
+    elif operations and operations[0][0] == "follow_link":
+        # The exact href and ref have already been checked against the previous snapshot.
+        expected = [("follow_link", operations[0][1])]
+    else:
+        expected = [("click", {"ref": ref})]
+    actual = [(name, args) for name, args, ok in operations]
+    if actual != expected[:len(actual)] or (status == "success" and (
+            actual != expected or not all(ok for _, _, ok in operations))):
+        raise ControlMismatch(f"{action} {ref} 请求与浏览器实际操作或执行结果不一致")
 
 
 def retrieval_view(record: dict) -> dict[str, Any]:
@@ -48,6 +87,8 @@ def retrieval_view(record: dict) -> dict[str, Any]:
     state = events[-1]["result"]["retrieval"]
     sessions, mapping, calls = [], [], []
     pending, seen, candidates = {}, set(), {}
+    operations = {}
+    snapshots = {}
     hosts = set()
     active = grant = navigation = fallback = None
     dispatched = {}
@@ -116,6 +157,8 @@ def retrieval_view(record: dict) -> dict[str, Any]:
                 parent = pending.get(e.get("parent_action_id"))
                 if not parent or parent["actor"] != "hermes":
                     raise ValueError("Unbound browser action")
+                if name in ("click", "follow_link", "type"):
+                    _check_snapshot(parent, previous, snapshots.get(parent["action_id"]))
                 if name == "navigate" and not e["arguments"].get("recovery"):
                     if (navigation or not grant or parent["name"] != "site_navigate"
                             or parent["arguments"] != {"url": grant["url"]}
@@ -131,11 +174,26 @@ def retrieval_view(record: dict) -> dict[str, Any]:
             if (not start or name != start["name"] or uid != start["node_id"]
                     or (actor != start["actor"] and e["status"] != "interrupted")):
                 raise ValueError("Unpaired retrieval event")
+            if start["actor"] == "browser_tool" and name == "snapshot":
+                result = e.get("result")
+                snapshots[start["parent_action_id"]] = (
+                    result.get("snapshot") if e["status"] == "success" and isinstance(result, dict) else None)
+            if start["actor"] == "browser_tool" and name in ("click", "follow_link", "type", "press"):
+                parent_id = start["parent_action_id"]
+                if parent_id not in pending or e.get("parent_action_id") != parent_id:
+                    raise ControlMismatch("Unbound control result")
+                ok = e["status"] == "success" and not (
+                    isinstance(e.get("result"), dict) and e["result"].get("success") is False)
+                operations.setdefault(parent_id, []).append((name, start["arguments"], ok))
             if start["actor"] == "hermes":
+                snapshots.pop(start["action_id"], None)
+                _check_operations(start, e["status"], operations.pop(start["action_id"], []), record["title"])
                 calls.append((start, e))
                 if name in ("site_navigate", "site_inspect", "site_search", "site_click",
-                            "site_scroll", "site_back", "verify_playback") and e["status"] == "success":
-                    previous = json.loads(e["result"])
+                            "site_scroll", "site_back", "verify_playback") and e["status"] in ("success", "blocked"):
+                    receipt = json.loads(e["result"])
+                    if e["status"] == "success" or receipt.get("snapshot"):
+                        previous = receipt
                 if e["status"] == "success" and name == "recommend_candidates":
                     result = json.loads(e["result"])
                     if result.get("authorized") and result != grant:

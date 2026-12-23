@@ -83,12 +83,13 @@ def native_audit(ctx: StageContext) -> StageResult:
             raise ValueError("Expected valid human calibration data")
         with judge_backend.required_judge() as client:
             ctx.checkpoint({"attempt": 1})
-            report = evaluate_paths(sources, records=records, gold=labels, llm_client=client)
+            report = evaluate_paths(sources, records=records, gold=labels, llm_client=client,
+                                    training_root=folder)
             calibration = {"gold_fingerprint": reference.fingerprint,
                            "gold_version": labels.gold_version, "judge_model": client.cfg.model,
                            "evaluation_fingerprint": report.input_fingerprint}
     else:
-        report = evaluate_paths(sources, records=records)
+        report = evaluate_paths(sources, records=records, training_root=folder)
     summary = acceptance.summarize(acceptance.collection_summary(ctx.root), report, records)
     statuses = Counter(t.status for t in report.trajectories)
     review = []

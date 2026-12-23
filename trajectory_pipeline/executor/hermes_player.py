@@ -6,11 +6,13 @@ import json
 import re
 import time
 from threading import Lock
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
+from trajectory_pipeline.common.browser_controls import observed_control
 from trajectory_pipeline.executor.branches import media_signal_evidence
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, Verdict, intercept
 from trajectory_pipeline.executor.hermes_access import (
+    BARRIERS,
     ROUTE_FAILURES,
     environment_signal,
     page_barrier,
@@ -28,6 +30,7 @@ from trajectory_pipeline.executor.probe.media_probe import (
     PROBE_WAIT_S,
     signal_from_samples,
 )
+from trajectory_pipeline.outcomerules.seasons import episode_matches
 from trajectory_pipeline.perception.base import Observation
 from trajectory_pipeline.perception.rule_perceptor import (
     block_side_evidence,
@@ -378,15 +381,49 @@ def verified_preview(evidence: dict, title: str) -> bool:
     return bool(media_signal_evidence(*({"media": [s["media"][index]]} for s in (first, second))))
 
 
+def playback_obstacle(evidence: dict, receipt: dict, title: str) -> str:
+    """Classify the last player observation independently of the agent's verdict."""
+    page = evidence.get("final") or {}
+    proof = evidence.get("media_proof") or {}
+    if not isinstance(proof, dict):
+        proof = {}
+    for reason in (evidence.get("error"), receipt.get("access")):
+        if isinstance(reason, str) and reason in BARRIERS:
+            return reason
+    if "preview_proof" in evidence:
+        return "partial_free"
+    heading = page.get("page_title") or ""
+    media_title = proof.get("media_title") or ""
+    if wrong_content(title, heading, media_title):
+        return "wrong_content"
+    if (title and heading and heading not in _GENERIC_TITLES and title.casefold() not in heading.casefold()
+            and receipt.get("verified") is True and not media_title):
+        return "wrong_content"
+    if (media_title and re.search(r"第\s*[一二三四五六七八九十两0-9]+\s*集", media_title)
+            and not episode_matches(heading, media_title)):
+        return "wrong_episode"
+    text = proof.get("player_text") or ""
+    if receipt.get("preroll") or receipt.get("wait_reason") == "preroll" or preroll_visible({"body_text": text}):
+        return "preroll"
+    if _trial_hint(text) or (not proof and _TRIAL_LIMIT.search(page.get("body_text") or "")):
+        return "partial_free"
+    if login_gate_evidence(text) or login_gate_evidence(page.get("body_text") or ""):
+        return "login_required"
+    if _player_restriction(text) or (not proof and subscription_wall_evidence(page.get("body_text") or "")):
+        return "subscription_wall"
+    if not proof.get("expected_s") and preroll_visible(page, receipt.get("snapshot") or ""):
+        return "preroll"
+    return ""
+
+
 def verified_playback(evidence: dict, receipt: dict, title: str = "") -> bool:
     page = evidence.get("final") or {}
     heading = page.get("page_title", "")
-    if title and (title.casefold() not in heading.casefold() or wrong_content(title, heading)):
+    if title and title.casefold() not in heading.casefold():
         return False
     if title and environment_signal(page, title, snapshot=receipt.get("snapshot") or ""):
         return False
-    if ("preview_proof" in evidence or receipt.get("access") in ("partial_free", "wrong_content")
-            or receipt.get("verified") is not True or receipt.get("preroll")
+    if (playback_obstacle(evidence, receipt, title) or receipt.get("verified") is not True
             or not page.get("video_tag_count") or evidence.get("error") or "blocked" in evidence):
         return False
     first, second = evidence.get("first"), evidence.get("second")
@@ -398,11 +435,8 @@ def verified_playback(evidence: dict, receipt: dict, title: str = "") -> bool:
                     and (not title or proof["title"] == title)
                     and proof["title"] in page["page_title"]
                     and not wrong_content(proof["title"], page["page_title"], proof.get("media_title", ""))
-                    and not _trial_hint(proof.get("player_text", ""))
                     and proof.get("expected_s") == _episode_seconds(page, proof["title"])
                     and not paywall_evidence(page["body_text"])
-                    and not _player_restriction(proof.get("player_text", ""))
-                    and (proof.get("expected_s") or not preroll_visible(page, receipt.get("snapshot", "")))
                     and (not (evidence.get("execution", {}).get("price_review") or "price_samples" in proof
                               or (not proof.get("expected_s") and paywall_price_evidence(page["body_text"])))
                          or _price_proof_valid(proof, page))
@@ -410,22 +444,48 @@ def verified_playback(evidence: dict, receipt: dict, title: str = "") -> bool:
                     and (proof.get("expected_s") or not (evidence.get("execution", {}).get("offer_review")
                                                         or "movie_players" in proof)
                          or _movie_proof_valid(proof, first, second, page["url"])))
-    return not (subscription_wall_evidence(page.get("body_text", ""))
-                or preroll_visible(page, receipt.get("snapshot", "")))
+    return True
 
 
-def _control(snapshot, ref):
-    lines = snapshot.splitlines()
-    hits = [i for i, line in enumerate(lines) if re.search(rf"\[(?:ref=)?{ref}\]", line)]
-    if len(hits) != 1:
+def _drama_directory(url):
+    parsed = urlsplit(url)
+    return parsed.hostname == "www.iqiyi.com" and parsed.path.rstrip("/") == "/dianshiju"
+
+
+def _submitted_search(url, title):
+    parsed = urlsplit(url)
+    return (parsed.hostname == "www.iqiyi.com" and parsed.path.rstrip("/") == "/search"
+            and parse_qs(parsed.query).get("q") == [title])
+
+
+def control_action(control: tuple[str, str], title: str, page_url: str, hosts: list | set,
+                   search_only: bool = False) -> str | None:
+    line, href = control
+    line = line.casefold()
+    title = title.strip().casefold()
+    if not title or re.search(r"付费|购买|开通|支付|下载|登录|登入|登錄|訂購|註冊|注册|廣告|广告|subscribe|purchase|skip ad", line):
         return None
-    i, = hits
-    # 动态计数器会改变整页快照。链接目的地址通常单独占下一行，也必须保持一致。
-    href = lines[i + 1].strip() if i + 1 < len(lines) else ""
-    line = lines[i].strip()
-    if re.match(r"-?\s*link\b", line, re.I) and not href.startswith("- /url:"):
+    if re.match(r"-?\s*(searchbox|textbox)\b", line) and re.search(r"搜索|搜片|search", line):
+        return "search"
+    if _drama_directory(page_url):
         return None
-    return line, href if href.startswith("- /url:") else ""
+    if (search_only or search_entry(page_url)) and (
+            not href or title not in line or not re.match(r"-?\s*link\b", line)
+            or re.search(r"vip|会员|试看|订阅|收费", line)):
+        return None
+    if not re.match(r"-?\s*(button|link)\b", line) or wrong_content(title, line):
+        return None
+    if href:
+        try:
+            url = urlsplit(urljoin(page_url, href[len("- /url:"):].strip()))
+        except ValueError:
+            return None
+        if (url.scheme not in ("http", "https") or url.username is not None
+                or url.hostname not in hosts or url.hostname != urlsplit(page_url).hostname):
+            return None
+    if title in line or re.search(r'播放(?=["\s]|正片)|观看|第\d+集|\bplay\b', line):
+        return "click"
+    return None
 
 
 def external_links(snapshot: str, parent: str, title: str) -> list[dict]:
@@ -434,7 +494,7 @@ def external_links(snapshot: str, parent: str, title: str) -> list[dict]:
         return []
     found = []
     for ref in dict.fromkeys(re.findall(r"\[(?:ref=)?(e\d+)\]", snapshot)):
-        control = _control(snapshot, ref)
+        control = observed_control(snapshot, ref)
         if not control:
             continue
         line, href = control
@@ -618,6 +678,18 @@ class PlayerSession:
                 and not edge_challenge_evidence(page["page_title"], page["body_text"])
                 and not page.get("degraded") and not (self.media_key or self.offer_key or self.pending_title_key)):
             # 搜索结果卡的权益不代表当前播放器。仅允许已核验的搜索框和目标链接。
+            # 频道轮播会在首次快照后挂载视频。只允许搜索，不能把轮播当作目标正片。
+            if (self.job.get("node") == "retrieval" and _drama_directory(page["url"])
+                    and "电视剧频道" in page["page_title"] and not matched
+                    and not paywall_evidence(page["body_text"]) and not _player_restriction(text)
+                    and not _trial_hint(text)):
+                self.search_only = True
+                return key, page
+            if (self.job.get("node") == "retrieval" and _submitted_search(page["url"], title)
+                    and not primary.get("mount") and not (visible and primary.get("scoped"))
+                    and not _player_restriction(text) and not paywall_evidence(page["body_text"])):
+                self.search_only = True
+                return key, page
             if (search_entry(page["url"]) and not page["video_tag_count"]
                     and not primary.get("mount") and not visible):
                 self.read_only_page = False
@@ -821,30 +893,7 @@ class PlayerSession:
         return _ok(self._invoke("snapshot", {}, self.browser.browser_snapshot, self.uid))["snapshot"][:8000]
 
     def _action_for(self, control):
-        line, href = control
-        line = line.casefold()
-        title = self.job["title"].strip().casefold()
-        if not title or re.search(r"付费|购买|开通|支付|下载|登录|广告|subscribe|purchase|skip ad", line):
-            return None
-        if re.match(r"-?\s*(searchbox|textbox)\b", line) and re.search(r"搜索|搜片|search", line):
-            return "search"
-        if (self.search_only or search_entry(self.last[1])) and (
-                not href or title not in line or not re.match(r"-?\s*link\b", line)
-                or re.search(r"vip|会员|试看|订阅|收费", line)):
-            return None
-        if not re.match(r"-?\s*(button|link)\b", line) or wrong_content(title, line):
-            return None
-        if href:
-            try:
-                url = urlsplit(urljoin(self.last[1], href[len("- /url:"):].strip()))
-            except ValueError:
-                return None
-            if (url.scheme not in ("http", "https") or url.username is not None
-                    or url.hostname not in self.job["hosts"] or url.hostname != urlsplit(self.last[1]).hostname):
-                return None
-        if title in line or re.search(r'播放(?=["\s]|正片)|观看|第\d+集|\bplay\b', line):
-            return "click"
-        return None
+        return control_action(control, self.job["title"], self.last[1], self.job["hosts"], self.search_only)
 
     def _identity(self, action, control):
         # 控件重绘后 ref 可能改变，同页同一动作不能因此重复提交。
@@ -855,7 +904,7 @@ class PlayerSession:
     def _choices(self, *, playback_only=False):
         choices = []
         for ref in dict.fromkeys(re.findall(r"\[(?:ref=)?(e[0-9]+)\]", self.snapshot)):
-            control = _control(self.snapshot, ref)
+            control = observed_control(self.snapshot, ref)
             if not control or (self.last, ref) in self.used:
                 continue
             action = self._action_for(control)
@@ -915,6 +964,18 @@ class PlayerSession:
                 self.failed_probes += 1
             readonly = (result.get("wait_reason") or result["preroll"] or self.offer_key or self.pending_title_key
                         or self.previous_media or self.read_only_page)
+            if _drama_directory(result["url"]) and self.job.get("node") == "retrieval":
+                options = [item for item in self._choices() if item["action"] == "search"]
+                if options and remaining > 1 and not result.get("wait_reason") and not result["preroll"]:
+                    return dict(decision, stop=False, reason="locate_player", options=options)
+            if self.job.get("node") == "retrieval" and _submitted_search(result["url"], self.job["title"]):
+                options = [item for item in self._choices() if item["action"] == "click"]
+                if not options and self.inspections < 2:
+                    options = [dict(action="inspect")]
+                if options and remaining > 1 and not result.get("wait_reason") and not result["preroll"]:
+                    return dict(decision, stop=False, reason="search_results", options=options)
+                self.closed = True
+                return dict(decision, reason="no_progress")
             probe = result.get("wait_reason") or result["preroll"] or (
                 result["videos"] and self.job["title"].casefold() in result["title"].casefold())
             choices = []
@@ -953,8 +1014,8 @@ class PlayerSession:
         if current != key:
             raise ValueError("页面已变化")
         self._check_environment(page, snapshot)
-        control = _control(snapshot, ref)
-        if not control or control != _control(self.snapshot, ref):
+        control = observed_control(snapshot, ref)
+        if not control or control != observed_control(self.snapshot, ref):
             return "stale_ref"
         if preroll_visible({"body_text": ""}, snapshot):
             raise ValueError("仅允许观察播放器")
@@ -975,6 +1036,9 @@ class PlayerSession:
             if time.monotonic() + PROBE_WAIT_S >= self.deadline:
                 raise ValueError("deadline_exhausted")
             _ok(self._invoke("press", {"key": "Enter"}, self.browser.browser_press, "Enter", self.uid))
+            if _drama_directory(key[1]):
+                # 爱奇艺先改地址，再替换频道轮播和结果卡，立即读会返回上一页的控件。
+                self._invoke("wait", {"seconds": PROBE_WAIT_S}, time.sleep, PROBE_WAIT_S)
         elif self.job.get("node") == "retrieval" and control[1]:
             # 部分选集链接默认另开标签，Camofox 的点击回执仍指向目录页。
             # 只在刚核对过 ref 和同站 href 后，使用原标签跟随该链接。

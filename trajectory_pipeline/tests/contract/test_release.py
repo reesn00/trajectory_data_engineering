@@ -56,6 +56,7 @@ def _runtime_files():
     files.update({
         "taskgen/data/tasks.yaml", "taskgen/persona/library.yaml",
         "evaluation/scorers/在线视频场景rubric.md",
+        "evaluation/scorers/Agent原生轨迹质量与真实性v2.md",
         "evaluation/trajectory_eval/negative_review.html",
         "evaluation/ls_bridge/label_configs/trajectory_review_v2.xml",
     })

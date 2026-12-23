@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from trajectory_pipeline.common.task_events import RETRIEVAL
 from trajectory_pipeline.executor import task_events
+from trajectory_pipeline.executor.claim_checks import claim_findings
 from trajectory_pipeline.executor.hermes_player import verified_playback
 from trajectory_pipeline.executor.hermes_routes import candidate_conflict, search_results
 from trajectory_pipeline.executor.hermes_runtime import _allowed
@@ -24,7 +25,7 @@ def answer_urls(text: str) -> set[str]:
     return {url.rstrip(".,;!") for url in re.findall(r'https?://[^\s<>"）)\]。，、；！【】]+', text)}
 
 
-def answer_issues(text: str, facts: list[dict]) -> list[str]:
+def answer_issues(text: str, facts: list[dict], *, check_claims: bool = True) -> list[str]:
     """Check the reply against verified playback, independently of the worker."""
     if not text.strip() or text.lstrip().startswith(("{", "[{", "~~~", "\x60\x60\x60")):
         return ["missing_answer"]
@@ -37,17 +38,12 @@ def answer_issues(text: str, facts: list[dict]) -> list[str]:
         issues.append("missing_url")
     if not verified and not re.search(r"未|无|不能|无法|没|失败|受阻|不确定|不足", text):
         issues.append("unsupported_success")
-    sections = re.split(r"[。！？；\n，]", text)
-    for clause in sections:
-        if re.search(r"未|不保证|无法|不能|不确定|尚|是否|不代表|不等于|验证过的只有", clause):
-            continue
-        if not verified and re.search(r"已验证|可正常播放|播放成功|可以播放", clause):
+    for finding in claim_findings(text, facts):
+        code = finding["code"]
+        if code == "unsupported_playback":
             issues.append("unsupported_success")
-        if re.search(r"(全集|全剧|每一?集|全\s*\d+\s*集|所有剧集|全部|\d+\s*集[均都]).{0,12}"
-                     r"(可播|可看|可观看|能播|能看|免费|已验证|跳转观看|独立.{0,3}链接|均有.{0,3}链接)"
-                     r"|免费.{0,6}(全集|全剧)|逐集.{0,3}验证", clause):
-            issues.append("unsupported_series_access")
-            break
+        elif check_claims or code == "unsupported_series_access":
+            issues.append(code)
     if any(f.get("requested_scope") == "directory" and f["success"] for f in facts):
         for fact in facts:
             if not fact["success"]:
@@ -72,8 +68,9 @@ def _summary(facts):
         return dict(finish=True, evidence=facts, instruction="检索已结束。直接说明未能验证的原因，不列出未验证网址。")
     link = verified[-1]["url"]
     return dict(finish=True, evidence=facts, instruction=(
-        "检索结束，请直接用两三句话答复。写出片名和实测播放情况。若有选集目录，"
-        "只写目录范围、实际验证的集数和其余集数未验证。不可声称每集有独立链接、可看或免费。"
+        "检索结束，请直接用两三句话答复。写出片名和实测播放情况。"
+        "不要从短时播放推断登录要求、免费范围、会员权限或全片可播。"
+        "若有选集目录，只写目录范围、实际验证的集数和其余集数未验证。不可声称每集有独立链接、可看或免费。"
         "以下网址须逐字符复制，保留每个斜杠和查询参数，日期路径中的斜杠不能改成连字符。\n" + link))
 
 

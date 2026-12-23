@@ -147,7 +147,7 @@ async def test_d5_veto_generates_negative_and_only_manual_preview(veto_delivery)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", [
-    "candidate_changed", "view_changed", "view_missing", "untrusted", "veto_missing",
+    "candidate_changed", "view_changed", "view_missing", "untrusted", "veto_missing", "training_changed",
 ])
 async def test_manual_preview_rejects_bad_delivery(veto_delivery, fault):
     plan, ledger = veto_delivery
@@ -158,9 +158,10 @@ async def test_manual_preview_rejects_bad_delivery(veto_delivery, fault):
         write_json_atomic(root / "task_views/task_1.json", {})
     elif fault == "view_missing":
         (root / "task_views/task_1.json").unlink()
-    elif fault == "untrusted":
+    elif fault in ("untrusted", "training_changed"):
         path = root / "scout/scout_meta.json"
-        write_json_atomic(path, dict(read(path), judgement_trustworthy=False))
+        changes = {"judgement_trustworthy": False} if fault == "untrusted" else {"target_hashes": {}}
+        write_json_atomic(path, dict(read(path), **changes))
         names = ledger["stages"]["scout"]["artifacts"]["scout_dir"]["files"]
         _refresh_manifest(plan, ledger, "scout", "scout_dir", [root / name for name in names])
     else:

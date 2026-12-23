@@ -165,6 +165,19 @@ async def test_gatekeeper_blocks_before_player():
     assert record.gatekeeper_events[0]["verdict"] in {"captcha", "blocked_cf"}
 
 
+def test_iqiyi_directory_search_is_not_a_player():
+    session = _session()
+    session.job.update(node="retrieval", hosts=["www.iqiyi.com"])
+    session.last = (1, "https://www.iqiyi.com/dianshiju/")
+    session.snapshot = '- textbox "Search" [e1]\n- button "播放" [e2]'
+    assert session._choices() == [dict(action="search", ref="e1")]
+    page = dict(PAGE, url=session.last[1], page_title="爱奇艺-电视剧频道", document_id=1,
+                body_text="请登录后继续观看", video_tag_count=2)
+    session.browser.browser_console.return_value = json.dumps(dict(success=True, result=page))
+    with pytest.raises(ValueError, match="login_wall"):
+        session._page()
+
+
 def test_search_only_submits_title():
     session = _session()
     snapshot = '- searchbox "搜索" [e2]'

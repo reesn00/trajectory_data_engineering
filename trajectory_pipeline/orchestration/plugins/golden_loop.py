@@ -109,7 +109,7 @@ def run(step, root, inbox, data):
         reference = inputs.load_gold(labels if labels.exists() else None)
         with judge_backend.required_judge() if p.get("use_judge") else nullcontext() as client:
             if p["format"] == "native":
-                evaluation = evaluate_paths(selected_paths(data), records=loaded.records,
+                evaluation = evaluate_paths(selected_paths(data), records=loaded.records, training_root=folder,
                                             gold=reference, llm_client=client)
             else:
                 evaluation = bridge.evaluate_trajectories(loaded.records, gold=reference,

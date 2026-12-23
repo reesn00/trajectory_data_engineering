@@ -30,7 +30,7 @@ def task_record(path: Path, run: dict) -> dict[str, Any]:
             or start["provenance"] != run["provenance"]):
         raise ValueError("Task intent changed")
     searches = [e["arguments"]["url"] for e in events if e["kind"] == "action_start"
-                and e["name"] in ("search", "season_search")]
+                and e["actor"] == "orchestrator" and e["name"] in ("search", "season_search")]
     expected = [s["action"]["params"]["url"] for s in run["steps"] if s["action"]["tool"] == "goto"]
     if not searches or searches != expected:
         raise ValueError("Missing or reordered search navigation")

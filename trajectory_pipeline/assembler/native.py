@@ -6,6 +6,7 @@ from typing import Any
 
 from trajectory_pipeline.assembler.search_projection import project_search
 from trajectory_pipeline.assembler.task_trajectory import task_record, task_view
+from trajectory_pipeline.common.action_summaries import VERSION, enrich
 from trajectory_pipeline.common.atomic import write_json_atomic, write_text_atomic
 from trajectory_pipeline.common.runtime_env import collect_runtime_env
 from trajectory_pipeline.native_traces import check_credentials, project_run, rejection
@@ -51,7 +52,7 @@ def export_native(paths: list[Path], folder: Path, *,
         task = task_record(path, run)
         if task["trajectory_id"] in snapshots:
             version, archived_env, training_version = snapshots[task["trajectory_id"]]
-            if training_version not in (None, "search.v1"):
+            if training_version not in (None, "search.v1", VERSION):
                 raise ValueError("Unknown retrieval training version")
             if training_version:
                 task["training_version"] = training_version
@@ -60,7 +61,7 @@ def export_native(paths: list[Path], folder: Path, *,
             elif archived_env is not None:
                 task["synthesis_env"] = archived_env
         elif "view_version" in task:
-            task["training_version"] = "search.v1"
+            task["training_version"] = VERSION
             # 批内只读一次时钟。审计必须重用首轮合成快照，否则同一份归档会产生不同字节。
             if environment is None:
                 environment = collect_runtime_env()
@@ -72,7 +73,7 @@ def export_native(paths: list[Path], folder: Path, *,
         view = task_view(task)
         task.update(openai=view["openai"], meta=view["meta"])
         projected, provenance = {}, {}
-        if task.get("training_version") == "search.v1" and not task["fixture"]:
+        if task.get("training_version") in ("search.v1", VERSION) and not task["fixture"]:
             sessions = [
                 dict(session_id=e["node_id"], messages=e["messages"], tools=e["tools"],
                      status=e["status"], inputs=e["inputs"])
@@ -97,6 +98,10 @@ def export_native(paths: list[Path], folder: Path, *,
                 target = preview if ctx["fixture"] else training
                 source = projected[tid] if projected else record
                 sample = {k: source[k] for k in ("tools", "messages")}
+                notes = None
+                if target is training and task.get("training_version") == VERSION:
+                    sample, notes = enrich(sample, tid)
+                    row["training_version"] = VERSION
                 target.append(sample)
                 if target is training:
                     info = provenance.get(tid)
@@ -104,7 +109,7 @@ def export_native(paths: list[Path], folder: Path, *,
                         call["name"] == "search" for call in info["calls"].values()
                     )):
                         raise ValueError("Missing training search events")
-                    supervision.append(supervision_row(record, len(training), sample, info))
+                    supervision.append(supervision_row(record, len(training), sample, info, notes))
                 row.update(dataset="preview" if ctx["fixture"] else "training", line=len(target))
             rows.append(row)
     metrics = dict(runs=runs, nodes=len(rows), training=len(training), preview=len(preview),
