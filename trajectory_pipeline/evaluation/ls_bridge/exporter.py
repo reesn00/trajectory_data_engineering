@@ -310,8 +310,17 @@ def render_messages_text(messages: Any) -> str:
     return "\n".join(lines) if lines else "(空轨迹)"
 
 
+def _local_iso(moment: datetime) -> str:
+    """aware 时间 → 本机时区 ISO 8601（带偏移）。
+
+    ⚠️ LS 页面原样展示这两个时间字符串，不是可被浏览器换算的时间控件：
+    用 UTC 会和标注员本地时间差一个时区（UTC+8 下差 8 小时）。
+    """
+    return moment.astimezone().isoformat(timespec="seconds")
+
+
 def _read_generated_at(tid: str, root: str | Path | None) -> str:
-    """T 视图落盘 mtime → ISO 8601（带时区）。
+    """T 视图落盘 mtime → 本地时区 ISO 8601（带偏移）。
 
     找不到 T 视图（fail-closed 不会走到这里）或 mtime 不可读 → 返空串。
     与 ``uploaded_at`` 配套,标注员在 LS 上看到「这条数据是什么时候跑出来的、
@@ -322,12 +331,12 @@ def _read_generated_at(tid: str, root: str | Path | None) -> str:
         mtime = path.stat().st_mtime
     except OSError:
         return ""
-    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(timespec="seconds")
+    return _local_iso(datetime.fromtimestamp(mtime, tz=timezone.utc))
 
 
 def _now_iso() -> str:
-    """当前 UTC 时间 ISO 8601（带时区），秒级精度。"""
-    return datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+    """当前本地时间 ISO 8601（带时区偏移），秒级精度。"""
+    return _local_iso(datetime.now(tz=timezone.utc))
 
 
 def _render_openai_tools(tools: Any, used_names: set[str]) -> list[str]:
@@ -641,9 +650,9 @@ def export_one(
     try:
         from trajectory_pipeline.storage import views_dir
         p3_path = views_dir(views_root) / f"{sample_id}_openai.json"
-        generated_at = datetime.fromtimestamp(
-            p3_path.stat().st_mtime, tz=timezone.utc
-        ).isoformat(timespec="seconds")
+        generated_at = _local_iso(
+            datetime.fromtimestamp(p3_path.stat().st_mtime, tz=timezone.utc)
+        )
     except OSError:
         pass
 

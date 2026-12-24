@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -565,3 +566,32 @@ class TestIntegrationWithAggregate:
         assert plan.count == 1
         assert plan.tasks[0]["data"]["status"] == "positive"
         assert plan.tasks[0]["data"]["sample_id"] == "T001__r-1"
+
+
+# ── TestTimestampTimezone ───────────────────────────────────────
+
+
+class TestTimestampTimezone:
+    """LS 卡片原样展示时间字符串——导出的时间必须带本机时区偏移。"""
+
+    def test_uploaded_at带本地时区偏移(self, task_views_root: Path):
+        task, _prediction, _hits = export_trajectory_one(
+            _trajectory(), "positive", task_views_root=task_views_root,
+        )
+        assert task is not None
+        stamp = datetime.fromisoformat(task["data"]["uploaded_at"])
+        assert stamp.tzinfo is not None
+        assert stamp.utcoffset() == datetime.now().astimezone().utcoffset()
+
+    def test_generated_at用本地时区(self, task_views_root: Path):
+        from trajectory_pipeline.storage import task_views_dir
+        path = task_views_dir(task_views_root) / "T001__r-1.json"
+        mtime = path.stat().st_mtime
+        task, _prediction, _hits = export_trajectory_one(
+            _trajectory(), "positive", task_views_root=task_views_root,
+        )
+        assert task is not None
+        stamp = datetime.fromisoformat(task["data"]["generated_at"])
+        assert stamp.tzinfo is not None
+        assert stamp.utcoffset() == datetime.now().astimezone().utcoffset()
+        assert int(stamp.timestamp()) == int(mtime)

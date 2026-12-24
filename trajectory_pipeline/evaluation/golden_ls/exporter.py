@@ -81,7 +81,22 @@ DEFAULT_CLAUSES: tuple[str, ...] = ("D-10", "D-4", "D-5")
 #: 在这里另写一套「看起来像」的子串匹配，会把 ``ai-assisted-*``、
 #: ``agent-*`` 判成人核过的——那正是最贵的错。
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # LS 原样展示该字符串；用 UTC 会和标注员本地时间差一个时区。
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _local_time_text(value: Any) -> str:
+    """带时区的 ISO 时间 → 本机时区 ISO 8601；无时区/解析不了原样返回。"""
+    text = "" if value is None else str(value)
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if moment.tzinfo is None:
+        return text
+    return moment.astimezone().isoformat(timespec="seconds")
 
 
 def _line(label: str, value: Any, *, width: int = 14) -> str:
@@ -200,12 +215,12 @@ def render_version_block(
 
     lines = [
         _line("冻结版本", f"v{version_meta.get('version', '?')}"),
-        _line("冻结时刻", version_meta.get("frozen_at") or ""),
+        _line("冻结时刻", _local_time_text(version_meta.get("frozen_at"))),
         _line("标签口径版本", version_meta.get("label_schema_version") or ""),
         _line("rubric 版本", version_meta.get("rubric_version") or ""),
         _line("评估器版本", version_meta.get("evaluator_version") or ""),
         _line("金标署名", signature),
-        _line("金标署名时刻", golden.get("reviewed_at") or ""),
+        _line("金标署名时刻", _local_time_text(golden.get("reviewed_at"))),
         _line("变更标记", marker_text),
     ]
     if machine:
@@ -637,7 +652,9 @@ def generated_at_of(
         mtime = path.stat().st_mtime
     except OSError:
         return ""
-    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(mtime, tz=timezone.utc).astimezone().isoformat(
+        timespec="seconds"
+    )
 
 
 @dataclass
@@ -875,7 +892,7 @@ def render_trajectory_gold_block(row: Mapping[str, Any]) -> str:
         lines.append(_line("金标备注", note))
     if golden:
         lines.append(_line("金标署名", golden.get("reviewed_by") or ""))
-        lines.append(_line("金标时刻", golden.get("reviewed_at") or ""))
+        lines.append(_line("金标时刻", _local_time_text(golden.get("reviewed_at"))))
     else:
         lines.append(
             "⚠ **这一格还没有人核过**——请判这条轨迹最后落到哪，"

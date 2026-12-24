@@ -19,7 +19,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from datetime import datetime
 
 import pytest
 
@@ -479,3 +481,50 @@ def test_现场摘要用的是同一份配对逻辑() -> None:
     （否则两处的「第几步」会打架）。"""
     assert "row_digest" in evidence.__all__
     assert hasattr(evidence, "_archive_and_steps")
+
+
+# ── 时间戳时区 ──────────────────────────────────────────────────
+
+
+class TestTimestampTimezone:
+    """LS 原样展示时间字符串——导出的时间必须带本机时区偏移。"""
+
+    def test_uploaded_at带本地时区偏移(self) -> None:
+        data = _data(_row())
+        stamp = datetime.fromisoformat(data["uploaded_at"])
+        assert stamp.tzinfo is not None
+        assert stamp.utcoffset() == datetime.now().astimezone().utcoffset()
+
+    def test_冻结时刻按本地时区显示(self) -> None:
+        expected = (
+            datetime.fromisoformat(_meta()["frozen_at"])
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        assert expected in _data(_row())["version_block"]
+
+    def test_金标署名时刻按本地时区显示(self) -> None:
+        expected = (
+            datetime.fromisoformat("2026-10-14T01:11:41+00:00")
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        assert expected in _data(_row())["version_block"]
+
+    def test_generated_at用本地时区(self, tmp_path) -> None:
+        from trajectory_pipeline.storage import task_views_dir
+        tdir = task_views_dir(tmp_path)
+        tdir.mkdir(parents=True, exist_ok=True)
+        path = tdir / "T001__r1.json"
+        path.write_text("{}", encoding="utf-8")
+        stamp_ts = 1761500000
+        os.utime(path, (stamp_ts, stamp_ts))
+        parsed = datetime.fromisoformat(
+            exporter.generated_at_of(_row(), task_views_root=tmp_path)
+        )
+        assert parsed.tzinfo is not None
+        assert parsed.utcoffset() == datetime.now().astimezone().utcoffset()
+        assert parsed.timestamp() == stamp_ts
+
+    def test_无时区时间原样显示(self) -> None:
+        assert exporter._local_time_text("2026-10-28 08:53:32") == "2026-10-28 08:53:32"
