@@ -41,7 +41,9 @@ STAGES = {
 
 # Keep these obligations independent of the registry so a changed binding cannot approve itself.
 CALLS = {
-    "orchestration.cli:main": ["orchestration.runner.execute"],
+    "orchestration.cli:main": ["orchestration.sdk.Pipeline.from_config", "pipeline.run"],
+    "orchestration.sdk:Pipeline.run": ["self._execute"],
+    "orchestration.sdk:Pipeline._execute": ["orchestration.runner.execute"],
     "orchestration.runner:execute": ["_handler()"],
     "orchestration.runner:_handler": ["importlib.import_module", "getattr"],
     PLUGINS + STAGES["plan"]: ["taskgen.sampler.sample_tasks"],
@@ -343,7 +345,7 @@ def _inventory(trees, steps):
     roots = {"executor._hermes_worker", "orchestration.runner"}
     # CLI imports optional subcommands locally. Only follow runner and selected handlers here.
     delivery = _reachable(graph, roots | handlers(s.spec for s in steps if s.enabled))
-    delivery.add("orchestration.cli")
+    delivery.update({"orchestration.cli", "orchestration.sdk"})
     all_paths = _reachable(graph, roots | handlers(SPECS) | {"orchestration.cli"} | DIAGNOSTICS)
     incoming = set().union(*graph.values())
     unreachable = trees.keys() - all_paths

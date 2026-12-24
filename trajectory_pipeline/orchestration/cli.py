@@ -4,10 +4,7 @@ import asyncio
 import json
 import sys
 
-from .config import load
-from .planner import plan
-from .registry import PLUGINS, SPECS
-from .runner import describe, execute
+from .sdk import Pipeline
 
 
 def main(argv=None) -> int:
@@ -100,44 +97,22 @@ def main(argv=None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["execution_acceptance"] == "passed" else 1
     if args.command == "list-stages":
-        print(json.dumps({p: {s.stage: "ready" if s.handler else "declared"
-                             for s in SPECS if s.plugin == p} for p in PLUGINS}, indent=2))
+        print(json.dumps(Pipeline.list_stages(), indent=2))
         return 0
     try:
-        pipeline = plan(load(args.config))
-        if pipeline.scope in ("maintenance", "golden") and args.command in ("run", "resume", "rollback"):
-            if pipeline.scope == "golden":
-                from .golden import execute as maintain
-            else:
-                from .maintenance import execute as maintain
-            try:
-                result = asyncio.run(maintain(pipeline, resume=args.command == "resume",
-                                             rollback=args.command == "rollback",
-                                             dry_run=getattr(args, "dry_run", False),
-                                             approval=args.approve))
-            except Exception:
-                print("操作未完成，请检查授权、指纹、运行锁和事务台账", file=sys.stderr)
-                return 2
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return result["exit_code"]
-        if args.command == "rollback" or (args.command == "retry" and pipeline.scope in ("maintenance", "golden")):
-            return 2
-        if args.command == "retry":
-            from .retry import retry
-            try:
-                result = asyncio.run(retry(pipeline, args.attempt, dry_run=args.dry_run,
-                                           resume=args.resume))
-            except Exception:
-                print("重试失败，请核对来源、提交回执及目标目录", file=sys.stderr)
-                return 2
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return result["exit_code"]
-        if args.command == "validate" or getattr(args, "dry_run", False):
-            print(json.dumps(describe(pipeline), ensure_ascii=False, indent=2))
-            return 0
-        result = asyncio.run(execute(pipeline, resume=args.command == "resume"))
+        pipeline = Pipeline.from_config(args.config)
+        if args.command == "validate":
+            result = pipeline.validate()
+        elif args.command == "retry":
+            result = asyncio.run(pipeline.retry(args.attempt, dry_run=args.dry_run, resume=args.resume))
+        elif args.command == "resume":
+            result = asyncio.run(pipeline.resume(approval=args.approve))
+        elif args.command == "rollback":
+            result = asyncio.run(pipeline.rollback(dry_run=args.dry_run, approval=args.approve))
+        else:
+            result = asyncio.run(pipeline.run(dry_run=args.dry_run, approval=args.approve))
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return result["exit_code"]
+        return result.get("exit_code", 0)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         message = str(exc) if type(exc) is ValueError else "无法读取配置或提交台账"
         print(message, file=sys.stderr)

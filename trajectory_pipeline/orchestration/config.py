@@ -61,16 +61,21 @@ class Loader(yaml.SafeLoader):
         return super().construct_mapping(node, deep)
 
 
+def from_mapping(raw: dict[str, Any]) -> Config:
+    from trajectory_pipeline.executor.archive import scan_credentials
+
+    if scan_credentials(str(raw)):
+        raise ValueError("配置包含疑似凭据")
+    return Config.model_validate(raw)
+
+
 def parse(source: str) -> Config:
     from trajectory_pipeline.executor.archive import scan_credentials
 
     if scan_credentials(source):
         raise ValueError("配置包含疑似凭据")
     try:
-        raw = yaml.load(source, Loader=Loader)
-        if scan_credentials(str(raw)):
-            raise ValueError
-        return Config.model_validate(raw)
+        return from_mapping(yaml.load(source, Loader=Loader))
     except (yaml.YAMLError, ValueError, TypeError, RecursionError, OverflowError) as exc:
         raise ValueError("配置格式、字段或类型错误") from exc
 

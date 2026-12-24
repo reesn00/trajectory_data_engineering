@@ -10,7 +10,8 @@ from .symbols import Index
 DEFAULT = "collect_delivery"
 GROUPS = ("agent_delivery", "scripted_delivery", "e2e", "governance", "diagnostics", "all")
 ADMIN = {"orchestration.maintenance:execute", "orchestration.golden:execute"}
-NORMAL = {"orchestration.runner:execute", "orchestration.config:load", "orchestration.planner:plan"}
+NORMAL = {"orchestration.runner:execute", "orchestration.config:load", "orchestration.planner:plan",
+          "orchestration.sdk:Pipeline.from_config", "orchestration.sdk:Pipeline.run"}
 
 
 @dataclass
@@ -29,6 +30,8 @@ def _allows(edge, entry, profile):
         return target in entry.handlers
     if target in ADMIN:
         return target in entry.handlers
+    if edge.caller == "orchestration.sdk:Pipeline._execute" and target == "orchestration.runner:execute":
+        return not entry.handlers.intersection(ADMIN)
     if entry.driver == "camofox" and target.startswith("executor.browser.obscura_driver:"):
         return False
     # Old snapshots had an internal Agent fallback. Hermes still used some of its helpers.

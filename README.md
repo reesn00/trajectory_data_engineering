@@ -15,6 +15,32 @@ uv sync --locked
 
 安装完成后，后三条命令可离线执行。`list-stages` 列出已注册阶段，`validate` 校验配置与依赖，最后一条应输出 `scope: native_delivery` 的 8 阶段计划。预演不启动浏览器、不调用模型，也不创建批次目录。
 
+## Python SDK
+
+在 Python 服务或脚本中直接调用 [Pipeline](trajectory_pipeline/orchestration/sdk.py)。批次 CLI 和 SDK 共用配置校验、插件注册表、调度器和台账。
+
+```python
+import asyncio
+
+from trajectory_pipeline.orchestration import Pipeline
+
+pipeline = Pipeline.from_config("collect_delivery", batch_id="my_batch_001")
+pipeline.configure("plan", n=3, seed=7)
+pipeline.configure("run", budget={"agent_max_steps": 30})
+preview = pipeline.validate()
+print([stage["id"] for stage in preview["stages"]])
+
+# 准备好 Hermes 环境和目标主机后执行
+result = asyncio.run(pipeline.run())
+print(result["exit_code"], result["decision"])
+```
+
+已有事件循环时直接使用 `await pipeline.run()`。只看计划时运行到 `validate()` 即可。每个新批次使用独立 ID，恢复时用原批次 ID 和相同配置调用 `await pipeline.resume()`。
+
+- `Pipeline.from_config()` 接受内置配置名、YAML 路径、`Config` 对象或同结构字典。修改仅作用于当前实例。
+- `Pipeline.list_stages()` 列出已注册的插件和阶段。`configure()` 使用配置里的阶段 ID，递归合并参数并校验整条链。校验失败保留上一次有效配置。
+- `await pipeline.run(dry_run=True)` 对应 CLI 预演。普通批次可用 `await pipeline.retry(1, dry_run=True)` 预演第一次重试。治理和黄金集流程支持 `await pipeline.rollback(dry_run=True)`，提交时通过 `approval` 传入原流程要求的审批摘要。
+
 ## 单任务端到端验收
 
 [E2E-001](trajectory_pipeline/orchestration/configs/e2e_acceptance.yaml) 从 collect_delivery 复制，固定种子 107、1 个任务、Hermes、Camofox 和 tv.cctv.com。执行前准备常规采集所需的模型、浏览器和 Hermes 环境。每次真实执行使用新批次 ID。
