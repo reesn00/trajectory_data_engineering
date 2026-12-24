@@ -52,7 +52,7 @@ from trajectory_pipeline.perception.rule_perceptor import (
 # 姿势）：本模块 ``precondition_failed`` 与 site_search / test_branches 的
 # 旧引用继续解析，与 d4_scorer 的同源对照测试不受影响（对照的是行为，
 # 不是实现位置）。
-from trajectory_pipeline.executor.gatekeeper import _same_page  # noqa: F401
+from trajectory_pipeline.executor.gatekeeper import Verdict, _same_page  # noqa: F401
 
 #: 分支 → 人读标签。落进 P1 存档，Label Studio 与报表直接用，
 #: 不在下游做二次翻译（翻译一次就多一次走样的机会）。
@@ -323,7 +323,7 @@ class SiteOutcome:
     #: （放弃形态拼过 ``why_shape``、降级形态拼了「本该记 X」），而这里要的是
     #: **模型自己说了什么**。P2 的终局验收判「答复有没有兑现输出契约」时
     #: 必须读这一份——读 ``evidence`` 等于判渲染器（审查 13 号 P1-1）。
-    #: 形状钉在 :data:`~executor.agent_loop._REPORT_FORMAT`：``reached`` 必填
+    #: 历史报告格式：``reached`` 必填
     #: 布尔、``why`` 必填字符串、链接类任务 ``selected`` 是 ``[{url, why}]``。
     report: Mapping[str, Any] | None = None
 
@@ -814,6 +814,29 @@ def _coerce_quotes(raw: Any) -> tuple[str, ...]:
         return ()
 
 
+_INTERCEPT_BRANCHES = {
+    Verdict.LOGIN_WALL: "login_required",
+    Verdict.PAYWALL: "subscription_wall",
+    Verdict.BLOCKED_CF: "blocked",
+    Verdict.CAPTCHA: "blocked",
+}
+GATEKEEPER_DECIDED_BRANCHES = frozenset(_INTERCEPT_BRANCHES.values())
+
+
+def guarded_branch(
+    verdict: Verdict | None, obs: Observation | None
+) -> tuple[str, str, str]:
+    branch = _INTERCEPT_BRANCHES.get(verdict, "unresolved")
+    if branch == "unresolved":
+        return branch, "", ""
+    failed = precondition_failed(branch, obs)
+    if not failed:
+        return branch, "", ""
+    return "unresolved", (
+        f"[记账降级] 本该记 {branch}，但{failed}——"
+        f"该分支的前置事实不成立，不贴这条负标签"
+    ), branch
+
 
 def precondition_failed(
     branch: str | None, obs: Observation | None, pre_obs: Observation | None = None,
@@ -822,7 +845,7 @@ def precondition_failed(
     """这条分支的前置事实成立吗？不成立返回说明串，成立返回空串。
 
     **两条路径共用这一份核**：scripted 路径走 :meth:`RunLedger.record_from`，
-    agent 路径走 :func:`~trajectory_pipeline.executor.agent_loop._guarded_branch`
+    agent 路径走 :func:`guarded_branch`
     ——各写一份判据必然漂，而漂移的表现是「一处认了、另一处没认」。
 
     ``obs`` / ``pre_obs`` 为 ``None``（调用方没传）一律放行——**这是有意的**：

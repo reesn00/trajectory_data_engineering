@@ -1,10 +1,4 @@
-"""goto URL 溯源断言的单测（方案 13 §6.2，A3-2）。
-
-数据面全是**手搓的 P1 存档 dict**——本检查器的纪律就是读档不 import
-executor，测试 fixture 也照办：不构造任何 executor 对象，只造
-``{"action": ..., "observation": ...}`` 形状的字典。形状本身由
-``test_agent_visit.py`` 的端到端用例（真链落盘 → 本检查器过一遍）钉住。
-"""
+"""检查手工存档和 scripted 实际执行存档的 goto URL 溯源。"""
 
 from __future__ import annotations
 
@@ -293,20 +287,27 @@ class Test批次汇总:
         assert report["by_mode"]["agent"]["records"] == 1
 
 
-class Test端到端形状:
-    async def test_真链落的档检查器零误报(self):
-        """真 executor 链落一份 P1 → 本检查器过一遍：scripted 与 agent
-        都该零违规（恒真式那头是断言的基线，agent 那头是 I6/白名单的
-        旁证）。**形状漂移**（字段改名/换层）在这条用例上直接红。
-        """
-        # 复用 test_agent_visit 的真链 fixture（它跑的是真 visit_site /
-        # agent_visit，落的是真 RunRecord.to_json）。
-        from trajectory_pipeline.tests.unit import test_agent_visit as tav
+async def test_scripted_archive_goto_trace(tmp_path):
+    import json
 
-        sr, sl, _ = await tav._run_scripted()
-        ar, al, _ = await tav._run_agent()
-        for doc in (tav._full_archive(sr, sl, "scripted"),
-                    tav._full_archive(ar, al, "agent")):
-            r = check_record(doc)
-            assert r["violations"] == [], (
-                f"真链零幻觉基线破了：{r['violations']}")
+    from trajectory_pipeline.assembler.schema import split_archive
+    from trajectory_pipeline.executor.branches import RunLedger
+    from trajectory_pipeline.executor.orchestrator import RunRecord
+    from trajectory_pipeline.executor.steps.visit import visit_site
+    from trajectory_pipeline.tests.unit.test_visit import (
+        CAND, FakeDriver, _PLAY_PAGES, _play_script,
+    )
+
+    ledger = RunLedger("T001")
+    result = await visit_site(FakeDriver(dict(_PLAY_PAGES)), _play_script(), ledger, CAND)
+    record = RunRecord("T001", "功夫", "功夫", "https://search.example/?q=1",
+                       ledger=ledger, visits=[result], candidates=[CAND])
+    doc = record.to_json()
+    assert check_record(doc)["violations"] == []
+    assert all(step["rationale"] is None for step in doc["visits"][0]["steps"])
+
+    path = tmp_path / "scripted.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    site = next(sample for sample in split_archive(path) if sample.actions)
+    assert site.outcome.url == result.player_obs.url != CAND.url
+    assert "outcome_missing" not in site.degraded_from

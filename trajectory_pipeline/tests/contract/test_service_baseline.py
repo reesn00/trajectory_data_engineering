@@ -12,7 +12,7 @@ from trajectory_pipeline import synthesis
 from trajectory_pipeline.evaluation import service
 from trajectory_pipeline.evaluation.scout import io
 from trajectory_pipeline.executor.archive import P1Archive
-from trajectory_pipeline.executor.batch import agent_budget, execute_batch, planned_task
+from trajectory_pipeline.executor.batch import execute_batch, planned_task
 from trajectory_pipeline.executor.orchestrator import RunRecord
 from trajectory_pipeline.executor.plan import PlanError, parse_plan
 from trajectory_pipeline.refine.batch import execute_refine, plan_refine
@@ -66,9 +66,6 @@ async def test_batch_preserves_plan_and_marks_trust_before_write(tmp_path):
     assert not result.ok and not result.failed
     saved = json.loads(result.archives[0].read_text("utf8"))
     assert saved["batch_id"] == "b" and not saved["judgement_trustworthy"]
-    assert agent_budget(22).max_llm_calls == 33
-    with pytest.raises(ValueError):
-        agent_budget(0)
 
 
 def test_scoped_manifest_and_incomplete_commit(tmp_path):

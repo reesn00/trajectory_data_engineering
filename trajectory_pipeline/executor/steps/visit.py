@@ -14,21 +14,7 @@
    让它变成异常会把一个正常负样本变成一次运行失败。
 3. **重定向不判负**。见 :mod:`.reachability`——那是语言层的题。
 
-## 与 agent 链的分工（2026-10-17 方案 13 §3.7）
-
-站内的那一段是两条链的**唯一**差别：本文件走七段固定序列，
-:mod:`.agent_visit` 把「③ 找控件 → ⑤ 点击」换成 :func:`agent_loop`。
-其余两段**抽成函数共用，不复制**：
-
-- :func:`enter_site`（① 导航 + ② 观察）：进站是硬事实，两条链对
-  「打不开算什么」必须给同一个答案，否则负样本池会混进两种成因的
-  ``unreachable_hard``——它们是同一支分支，混了就看不出来；
-- :func:`judge_player`（⑦ PLAYER_OK + 记账）：负样本纯度的最后一道
-  闸（``component_unverified`` 的前置事实守卫）长在这段里，两条链
-  各写一份的话闸只会在一条上生效，而漏掉的那条产出的假负样本
-  **理由通顺、看着专业**，人工也未必看得出来。
-
-``visit_site`` 本身**不删不改**——A3 的 fallback 与黄金基线都是它。
+Hermes 目标站与 scripted 共用 :func:`judge_player` 的播放判定和记账。
 """
 
 from __future__ import annotations
@@ -115,7 +101,6 @@ async def visit_site(
     result = VisitResult(candidate=candidate)
     url = candidate.url
 
-    # ── ① ② 进站：与 agent 链共用的那一段（见本文件头部分工说明）──
     site_obs = await enter_site(driver, ledger, result, max_chars=max_chars)
     if site_obs is None:
         return result
@@ -129,7 +114,6 @@ async def visit_site(
     #    挑战页上没有 `<video>`、没有播放按钮、没有正文——无论走哪个
     #    判断点，它都会得到一个「看起来很正常」的否定结论
     #    （实测产出过 4 条 ``no_play_control``：CF 挑战页当然没有控件）。
-    #    脚本链**没有**通过挑战的手段（agent 链有，见 :mod:`agent_loop`），
     #    所以这里不猜、不重试，按采集侧账记 ``blocked`` 并退出本站。
     if _record_challenge(ledger, result, site_obs, stage="进站"):
         return result
@@ -375,18 +359,12 @@ async def enter_site(
     *,
     max_chars: int | None = None,
 ) -> Observation | None:
-    """① 导航 + ② 观察站点页。**进站段，两条执行链共用**。
+    """① 导航 + ② 观察站点页。
 
     返回 ``None`` = 已经记过 ``unreachable_hard``，调用方直接返回即可。
 
     它落的是「这个 URL 打不打得开」这个**硬事实**，与「页面能不能看」
-    （``IS_REACHABLE`` / gatekeeper 拦截）是两件事，谁都不该替谁下结论
-    ——所以 agent 链也走这里：站都进不去的候选，没有让模型进来找
-    播放控件的道理。
-
-    ⚠️ 记账口径**写在本函数里**而不是留给调用方记：两条链对
-    「进站失败算什么」必须给同一个答案，否则负样本池里会混进两种
-    成因的 ``unreachable_hard``，而它们是同一支分支，混了看不出来。
+    （``IS_REACHABLE`` / gatekeeper 拦截）是两件事，谁都不该替谁下结论。
     """
     url = result.candidate.url
     reach = await reachability.probe(driver, url)
@@ -487,7 +465,7 @@ def judge_player(
     终局验收当「模型的最终回复」读。scripted 链不产它，默认 ``None``。
 
     ⚠️ ``report`` 只在**到了播放页之后**的记账上带：``reached`` 形态
-    才有自报。放弃形态的自报由 ``agent_visit`` 直接记（不走本函数）。
+    才有自报。
     """
     result.player_obs = player_obs
     # ── ⑦.0 挑战页同样先于语义判断（2026-10-26 R1）──────────────
@@ -592,21 +570,11 @@ async def open_tab(
     独立 tab 的作用是**会话隔离**：站点 A 弹出的登录框 / 提示不影响
     站点 B 的观察。
 
-    agent 链在**进站之后立刻**调用它（scripted 在点击之前调），为的是
-    让 agent 在站内走的那几步（搜索 → 详情 → 播放）全程落在自己的
-    会话里——站点页留在原 tab，前一个候选的弹窗也跟不进来。
-
     ## 为什么返回值里有观察（P0-1 的正面修法）
 
     定位词是**页级**的。开 tab 之前那份 ``site_obs`` 的 ``ref`` /
     ``{role, name}`` 属于**入口页**；开 tab 之后当前页换了，那份清单
-    **指的不是这一页上的元素**。而调用方原来拿到的是一个裸 ``tab_id``，
-    它顺手就把 ``site_obs`` 当成了新页的起点：
-
-        site_obs = await enter_site(...)     # 入口页的清单
-        tab_id = await open_tab(...)         # 换页 ⇒ 清单作废
-        agent_loop(initial_obs=site_obs)     # 拿旧清单在新页上选目标
-
+    **指的不是这一页上的元素**。
     后果是首步 click/fill **静默空转**：驱动层 ``_locate`` 查不到就
     return，那一步被记成成功，而动作根本没发生。⇒ **开 tab 之后必须
     重新观察，并且把「页」和「观察」一起交出去**（:class:`PageContext`）。

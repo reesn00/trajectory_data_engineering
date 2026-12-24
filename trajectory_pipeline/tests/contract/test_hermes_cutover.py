@@ -69,7 +69,7 @@ def runtime(tmp_path, monkeypatch):
         return trace
 
     async def visit(self, task_id, title, **kwargs):
-        assert self._agent is None and self._hermes_target.allowed_hosts == {"video.test"}
+        assert self._mode == "agent" and self._hermes_target.allowed_hosts == {"video.test"}
         ledger = RunLedger(task_id=task_id)
         record = RunRecord(task_id, title, title, URL, driver="camofox", ledger=ledger,
                            executor_mode="agent", user_prompt=kwargs["user_prompt"], provenance=kwargs["provenance"],
@@ -135,4 +135,4 @@ async def test_aggregator_injection(runtime):
     async with collection._runtime(params, collection.LLMConfig.from_env()) as clients:
         orch = clients["make_orchestrator"](None, "星河")
         assert orch._hermes_target is orch._hermes_pilot
-        assert orch._hermes_target is not None and orch._agent is None
+        assert orch._hermes_target is not None and orch._mode == "agent"

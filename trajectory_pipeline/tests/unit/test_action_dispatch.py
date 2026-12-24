@@ -21,32 +21,6 @@ from trajectory_pipeline.common.elements import (
 )
 from trajectory_pipeline.executor import actions
 from trajectory_pipeline.executor.actions import ActionTarget
-from trajectory_pipeline.executor.agent_loop import ActionInstruction, _apply
-
-
-class _Recorder:
-    """两套参数都收的驱动替身——**只记账，不判合法性**。
-
-    合法性由真驱动判（跨面抛 ``ValueError``），这里要看的是
-    「派发点究竟发了哪套参数」。
-    """
-
-    name = "recorder"
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
-
-    async def goto(self, url: str, *, wait_until: str = "load") -> None:
-        self.calls.append(("goto", {"url": url}))
-
-    async def click(self, **kwargs) -> None:
-        self.calls.append(("click", kwargs))
-
-    async def fill(self, **kwargs) -> None:
-        self.calls.append(("fill", kwargs))
-
-    async def press(self, key: str, **kwargs) -> None:
-        self.calls.append(("press", {"key": key, **kwargs}))
 
 
 class Test目标参数:
@@ -99,56 +73,3 @@ class Test目标参数:
         with pytest.raises(ValueError, match="认不出的元素词汇表"):
             actions.target_params("dom_tag", ActionTarget(role="a", name="x"),
                                   ref="e1")
-
-
-class Testagent派发:
-    """agent 循环里 ref 仍是指令的字段，但**驱动层收到的**是方言参数。"""
-
-    async def test_click按观察的词汇表派发(self):
-        driver = _Recorder()
-        instr = ActionInstruction(tool="click", ref="e2")
-        await _apply(
-            driver, instr,
-            target=ActionTarget(role="link", name="立即播放"),
-            vocabulary=ELEMENT_VOCAB_ARIA_ROLE,
-        )
-        assert driver.calls == [("click", {"role": "link", "name": "立即播放"})]
-
-    async def test_fill按观察的词汇表派发(self):
-        driver = _Recorder()
-        instr = ActionInstruction(tool="fill", ref="e7", params={"text": "功夫"})
-        await _apply(
-            driver, instr,
-            target=ActionTarget(role="textbox", name="搜索"),
-            vocabulary=ELEMENT_VOCAB_ARIA_ROLE,
-        )
-        assert driver.calls == [
-            ("fill", {"text": "功夫", "role": "textbox", "name": "搜索"})
-        ]
-
-    async def test_obscura面仍发ref(self):
-        driver = _Recorder()
-        instr = ActionInstruction(tool="click", ref="e2")
-        await _apply(
-            driver, instr,
-            target=ActionTarget(role="button", name="播放"),
-            vocabulary=ELEMENT_VOCAB_HTML_TAG,
-        )
-        assert driver.calls == [("click", {"ref": "e2"})]
-
-    async def test_aria面缺目标时抛而不是静默不发(self):
-        driver = _Recorder()
-        with pytest.raises(actions.UnaddressableTarget):
-            await _apply(
-                driver,
-                ActionInstruction(tool="click", ref=""),
-                target=None,
-                vocabulary=ELEMENT_VOCAB_ARIA_ROLE,
-            )
-        assert driver.calls == []
-
-    async def test_press不带目标面别无关(self):
-        """回车提交是页面级按键：两面同形，不需要目标参数。"""
-        driver = _Recorder()
-        await _apply(driver, ActionInstruction(tool="press", params={"key": "Enter"}))
-        assert driver.calls == [("press", {"key": "Enter"})]

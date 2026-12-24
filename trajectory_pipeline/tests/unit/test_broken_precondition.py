@@ -9,7 +9,7 @@
 
 ⚠️ **补之前的样子**：判据本身早就在、也实测过（1224 个观察里正文命中
 ``not_found`` 的 49 条全是真错误页、假阳 0），但它**只挂在收口路径上**。
-agent 的门禁折算（``agent_loop._FALLCLOSED_BRANCH``）与 ② 的
+agent 的门禁折算（``branches._INTERCEPT_BRANCHES``）与 ② 的
 ``not_found`` 折成分支时**走不到它** ⇒ ``broken`` 在贴标签这一侧仍是裸折算。
 """
 

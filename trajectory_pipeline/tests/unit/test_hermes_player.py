@@ -69,7 +69,9 @@ async def test_player_acceptance():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cause", ["absent", "stalled", "forged", "receipt", "host", "give_up"])
+@pytest.mark.parametrize("cause", [
+    "absent", "stalled", "forged", "why", "selected_why", "receipt", "host", "give_up",
+])
 async def test_no_unverified_success(cause):
     trace = _trace()
     if cause == "absent":
@@ -79,6 +81,12 @@ async def test_no_unverified_success(cause):
     if cause == "forged":
         last = trace["messages"][-1]
         last["content"] = last["content"].replace(URL, "https://other.test/")
+    if cause in {"why", "selected_why"}:
+        last = trace["messages"][-1]
+        report = json.loads(last["content"])
+        row = report if cause == "why" else report["selected"][0]
+        row["why"] = "https://other.test/"
+        last["content"] = json.dumps(report)
     if cause == "receipt":
         trace["messages"][-2]["tool_call_id"] = "forged"
     if cause == "host":

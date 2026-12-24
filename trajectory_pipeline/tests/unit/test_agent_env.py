@@ -7,34 +7,15 @@ import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import pytest
-
 from trajectory_pipeline.assembler import schema, task_view
-from trajectory_pipeline.executor.actions import StepLog
 from trajectory_pipeline.executor.agent_env import (
     collect_runtime_env,
     detect_host_shell,
     render_env_block,
 )
-from trajectory_pipeline.executor.agent_loop import (
-    AgentBudget,
-    AgentTask,
-    agent_loop,
-    build_system_prompt,
-)
 from trajectory_pipeline.executor.orchestrator import RunRecord
-from trajectory_pipeline.llm.schema_parse import extract_json, strip_think
-from trajectory_pipeline.perception.base import Observation
-from trajectory_pipeline.tests.fakes import FakeAgentLLM
 
 FIXED_TIME = datetime(2026, 12, 21, 0, 0, 0, tzinfo=timezone.utc)
-
-
-class _NoopDriver:
-    name = "fake"
-
-    async def observe(self, *, max_chars: int | None = None) -> Observation:
-        raise AssertionError("不应再观察")
 
 
 def _obs(url: str = "https://x.test/") -> dict:
@@ -60,9 +41,7 @@ def _archive(system_prompt: str | None) -> dict:
 
 def _prompt() -> str:
     env_block = render_env_block(collect_runtime_env(now=FIXED_TIME))
-    return build_system_prompt(
-        AgentTask(title="功夫", url=""), AgentBudget(), env_block
-    )
+    return "历史提示词\n" + env_block
 
 
 def test_env_block_含系统平台终端时间():
@@ -79,15 +58,6 @@ def test_detect_host_shell_取宿主shell():
     assert detect_host_shell({"SHELL": "/bin/bash"}) == "bash"
     assert detect_host_shell({"SHELL": "/usr/bin/zsh"}) == "zsh"
     assert detect_host_shell({})
-
-
-def test_build_system_prompt_末尾原样追加env块():
-    env_block = render_env_block(collect_runtime_env(now=FIXED_TIME))
-    task = AgentTask(title="功夫", url="")
-    budget = AgentBudget()
-    prompt = build_system_prompt(task, budget, env_block)
-    assert prompt.endswith(f"\n{env_block}")
-    assert build_system_prompt(task, budget) == build_system_prompt(task, budget, "")
 
 
 def test_record_to_json_落盘system_prompt():
@@ -123,26 +93,6 @@ def test_T缺少system_prompt时回落旧常量():
     archive = _archive(None)
     msgs = task_view.to_task_messages(archive)
     assert msgs[0] == {"role": "system", "content": task_view._TASK_SYSTEM_PROMPT}
-
-
-@pytest.mark.asyncio
-async def test_agent_loop原样使用传入的system_prompt():
-    prompt = _prompt()
-    llm = FakeAgentLLM([
-        {"done": True, "report": {"reached": False, "why": "没找到"}},
-    ])
-    await agent_loop(
-        _NoopDriver(), llm, None,
-        AgentTask(title="功夫", url="https://x.test/"),
-        StepLog(), AgentBudget(),
-        initial_obs=Observation(
-            url="https://x.test/", page_title="首页", body_text="正文",
-        ),
-        json_of=lambda raw: extract_json(strip_think(raw)),
-        system_prompt=prompt,
-    )
-    assert llm.calls
-    assert llm.calls[0][0] == {"role": "system", "content": prompt}
 
 
 def test_hermes_worker将env块带入system并原样落盘(monkeypatch, tmp_path):

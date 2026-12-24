@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from trajectory_pipeline.executor.agent_loop import AgentBackend, AgentBudget
 
 
 def make_rationale_writer(breaker=None, *, config=None):
@@ -96,53 +95,3 @@ def make_rationale_writer(breaker=None, *, config=None):
     write.close = close                 # type: ignore[attr-defined]
     write.model = cfg.model             # type: ignore[attr-defined]
     return write, ""
-
-
-def make_agent_backend(breaker=None, budget=None, *, config=None):
-    """组装 agent 模式的后端四件套。**没有可用后端时返回 ``(None, 原因)``**。
-
-    与 :func:`_make_rationale_writer` 同款形状：不说原因的话，报表上只看
-    到这批「没灰度」，没人知道是没配后端还是代码坏了（能力不可用
-    必须说出来，理由见 :func:`_describe_rationale`）。
-
-    ⚠️ 它立在**本文件**而不是 ``executor`` 里：:class:`AgentBackend` 装的是
-    LLM 客户端与 llm 侧的解析器，而 ``executor`` 不 import ``llm``
-    （01-架构总览 L26-50）。本文件是唯一能同时看见两边的边界层——
-    ``_make_rationale_writer`` 也是为了同一条边而活在这里。
-
-    ``breaker`` 是**批次级**熔断器（H-31）。⚠️ **升配后端用自己那个**：
-    它是**另一台机器另一份凭据**——主后端 401 不代表升配也坏了
-    （把两个后端塞进同一个熔断器 ⇒ 主后端一坏就连升配一起掐死）。
-    """
-    try:
-        from trajectory_pipeline.llm import schema_parse
-        from trajectory_pipeline.llm.client import LLMClient, LLMConfig
-    except ImportError as exc:
-        return None, f"import 失败 {type(exc).__name__}: {exc}"
-    try:
-        cfg = config if config is not None else LLMConfig.from_env()
-    except Exception as exc:                     # 未配齐或配置不合法
-        return None, f"{type(exc).__name__}: {exc}"
-    try:
-        # §3.5 G2（A2a-4）：升配三键全没配 → None（无升配，不 fail）；
-        # 配了一半 → LLMUnavailable，与主后端同一条「缺件即报错」纪律——
-        # 静默当无升配处理，那一半配置就成了没人读的尸体。
-        esc_cfg = LLMConfig.escalate_from_env(base=cfg)
-    except Exception as exc:
-        return None, f"升配后端配置不合法：{type(exc).__name__}: {exc}"
-
-    return (
-        AgentBackend(
-            client=LLMClient(cfg, breaker=breaker),
-            # 与 :func:`agent_loop` docstring 里点名的生产侧解析器同款：
-            # 剥 ``<think>`` → 抠 JSON。解析器**注入**而不是在 executor
-            # 里 import，是为了让格式契约（schema）留在 loop 侧、
-            # 文本解析留在 llm 侧（见 agent_loop 模块 docstring）。
-            json_of=lambda raw: schema_parse.extract_json(
-                schema_parse.strip_think(raw)
-            ),
-            escalate=LLMClient(esc_cfg) if esc_cfg is not None else None,
-            budget=budget if budget is not None else AgentBudget(),
-        ),
-        "",
-    )

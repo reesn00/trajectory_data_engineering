@@ -25,7 +25,7 @@ flowchart TD
     H -->|满足终止条件| I[代码汇总最终结果]
 ```
 
-沿用 [Orchestrator](../executor/orchestrator.py) 的中间页分派、候选访问和全局收口。将 [agent_intermediate](../executor/steps/agent_intermediate.py) 和 [agent_visit](../executor/steps/agent_visit.py) 中的局部决策段替换为 Runtime 调用。原有 agent_backend 只覆盖模型客户端，单换客户端仍会运行旧 JSON 循环。
+由 [Orchestrator](../executor/orchestrator.py) 统一分派。agent 模式使用 [Hermes 检索](../executor/retrieval.py) 和 [Hermes 站点访问](../executor/hermes_pilot.py)，scripted 模式使用 [固定访问步骤](../executor/steps/visit.py)。
 
 | 节点 | 代码负责 | Hermes 可决定 | 代码验收 |
 | --- | --- | --- | --- |
@@ -187,7 +187,7 @@ hermes_target_hosts: [video.example, www.video.example]
 | TRAJECTORY_LLM_BASE_URL、TRAJECTORY_LLM_API_KEY、TRAJECTORY_LLM_MODEL | 原有模型网关及一个可用模型名，不传分号拼接的模型列表 |
 | CAMOFOX_BASE_URL | 已运行的 Camofox REST 服务。Worker 传给插件的变量名为 CAMOFOX_URL |
 
-批量预检在独立 Worker 内实际加载插件、检查工具白名单。不会自动重启浏览器服务。移除 hermes_target_hosts 后必须设置环境变量中的主机列表。库内可单独传 Orchestrator(..., hermes_target=pilot)，若聚合页也已接入则另传 hermes_pilot=pilot。旧文章页 Agent 仍需 agent_backend。
+批量预检在独立 Worker 内实际加载插件、检查工具白名单。不会自动重启浏览器服务。移除 hermes_target_hosts 后必须设置环境变量中的主机列表。库内可单独传 Orchestrator(..., hermes_target=pilot)，若聚合页也已接入则另传 hermes_pilot=pilot。文章页仅支持 scripted。
 
 ### 执行与验收
 
@@ -241,7 +241,7 @@ if metrics["nodes"]:
 
 ## 11. P4 全量切换
 
-所有内置 collect 系列配置和自定义 executor_mode 为 agent 的批次，统一经过 Hermes Worker。批量入口不再创建旧模型后端。Python 继续管理检索、过滤、任务拆分、预算、终判和存档。低层 Orchestrator 仍保留手工注入后端的接口，既有独立仓库无需 submodule。
+所有内置 collect 系列配置和自定义 executor_mode 为 agent 的批次，统一经过 Hermes Worker。批量入口不再创建旧模型后端。Python 继续管理检索、过滤、任务拆分、预算、终判和存档。Orchestrator 的 agent 模式必须注入 Hermes 运行时，既有独立仓库无需 submodule。
 
 ### 启用条件
 

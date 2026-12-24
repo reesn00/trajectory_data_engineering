@@ -31,8 +31,8 @@ agent 路径（方案 15「代码层做护栏」）上，拦截是**代码**判�
 - **静态**（字面量，或模块级常量）：那个分支必须在 D-5 的无题放行集合里；
 - **动态**（``outcome.branch or UNRESOLVED`` 这类表达式）：静态查不出
   分支名，**不猜**——改查「这个调用点登记过吗」。登记的那几处，
-  分支来源唯一（agent 收口映射），由 :mod:`trajectory_pipeline.executor.agent_loop`
-  的 :data:`~trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`
+  分支来源唯一（agent 收口映射），由 :mod:`trajectory_pipeline.executor.branches`
+  的 :data:`~trajectory_pipeline.executor.branches.GATEKEEPER_DECIDED_BRANCHES`
   兜住。
 
 新增无题记账点而忘了改 D-5 配对表 ⇒ 这里当场红。
@@ -70,17 +70,10 @@ ALLOWED_QUESTIONLESS: frozenset[str] = frozenset(
 #: 无题记账」必须**显式登记**一次，而不是悄悄多出一类产地。
 #:
 #: 分支来源唯一：agent 收口映射
-#: (:data:`trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`)。
+#: (:data:`trajectory_pipeline.executor.branches.GATEKEEPER_DECIDED_BRANCHES`)。
 DYNAMIC_QUESTIONLESS_PRODUCERS: dict[str, str] = {
     "visit_player": (
-        "Hermes 目标站只通过 agent_loop._guarded_branch 折算 gatekeeper 结论"
-    ),
-    "agent_visit": (
-        "agent 站内导航被 gatekeeper 收口 ⇒ 分支来自收口映射"
-    ),
-    "_visit": (
-        "agent 聚合站/文章找入口被收口 ⇒ 分支来自收口映射"
-        "（``steps/agent_intermediate.py`` 的共用实现）"
+        "Hermes 目标站只通过 branches.guarded_branch 折算 gatekeeper 结论"
     ),
 }
 
@@ -217,7 +210,7 @@ def test_动态无题记账点都登记过():
     :data:`DYNAMIC_QUESTIONLESS_PRODUCERS` 里登记。
 
     登记 = 承认「这里会多出一类无题产地」，并把它交给
-    :data:`trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`
+    :data:`trajectory_pipeline.executor.branches.GATEKEEPER_DECIDED_BRANCHES`
     这一个来源。**不登记**就是悄悄多产地 ⇒ 配对表迟早对不上。
     """
     unknown = sorted({
@@ -251,7 +244,7 @@ def test_无题放行集合盖住gatekeeper判定的分支():
     真源是执行层的收口映射（延迟导入推导），这里核的是**配对表真的
     接住了**——推导对了、表没更新，照样会漏。
     """
-    from trajectory_pipeline.executor.agent_loop import (
+    from trajectory_pipeline.executor.branches import (
         GATEKEEPER_DECIDED_BRANCHES,
     )
 
@@ -270,7 +263,7 @@ def test_gatekeeper收口集合就是那三支():
     改它不是「顺手」的事：多一支就多一类无题产地，池子里会多出一
     种「没有判断题支撑的负标签」。
     """
-    from trajectory_pipeline.executor.agent_loop import (
+    from trajectory_pipeline.executor.branches import (
         GATEKEEPER_DECIDED_BRANCHES,
     )
 

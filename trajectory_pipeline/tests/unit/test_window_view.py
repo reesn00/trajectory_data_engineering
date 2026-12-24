@@ -1,29 +1,10 @@
-"""窗口投影档（**默认**）：训练观察 = agent 运行时回执的窗口。
-
-盯三件事：
-
-1. **默认档就是 ``window``**——每次轨迹合成的观察默认按运行时窗口投影；
-2. **窗口数字与 ``agent_loop._render_observation`` 同源**——「模型当时看到
-   什么，训练就喂什么」靠这条成立，两边漂了**不报错**，只会在训练数据里
-   留下一个与推理不一致的窗口；
-3. **切了就是切了**——``truncated.view`` 与 ``limits`` 如实报账，训练文本
-   带 ``[内容不完整: 本次裁剪]``。
-"""
+"""历史窗口视图的裁剪与记账。"""
 
 from __future__ import annotations
-
-import json
 
 import pytest
 
 from trajectory_pipeline.assembler import observation_view, views
-from trajectory_pipeline.common import field_limits
-from trajectory_pipeline.executor import agent_loop
-from trajectory_pipeline.perception.base import (
-    InteractiveElement,
-    LinkItem,
-    Observation,
-)
 
 
 def _win(obs, **kw):
@@ -230,101 +211,3 @@ class Test记账:
         assert "[内容不完整: 本次裁剪]" in views.render_observation(cut)
         whole = _win(_obs(body_text="短"))
         assert "内容不完整" not in views.render_observation(whole)
-
-
-class Test与运行时同源:
-    """窗口数字只有一个真源（``common.field_limits``），两边都从那里取。"""
-
-    def test_窗口数字同源(self):
-        body, elements, links = observation_view.window_caps("")
-        assert (body, elements, links) == (
-            agent_loop._BODY_WINDOW,
-            agent_loop._INTERACTIVE_WINDOW,
-            agent_loop._LINK_WINDOW,
-        )
-        assert (body, elements, links) == (
-            field_limits.AGENT_BODY_WINDOW,
-            field_limits.AGENT_ELEMENT_WINDOW,
-            field_limits.AGENT_LINK_WINDOW,
-        )
-        assert observation_view.window_caps("snapshot")[0] == agent_loop._READ_BODY_CHARS
-        assert observation_view.window_caps("interactive")[1] == agent_loop._READ_ELEMENT_LIMIT
-        assert observation_view.window_caps("links")[2] == agent_loop._READ_LINK_LIMIT
-
-    def test_训练观察与agent投影逐条同形(self):
-        """同一条观察：agent 当场看到的 JSON 与训练态渲染**逐条一致**
-        （``ref`` 除外——会话句柄不进训练数据）。"""
-        obs = Observation(
-            url="https://x.test", page_title="测试页", body_text="字" * 6000,
-            interactive_elements=tuple(
-                InteractiveElement(ref=f"e{i + 1}", role="link", name=f"入口{i}")
-                for i in range(80)
-            ),
-            links=tuple(
-                LinkItem(text=f"条目{i}", href=f"https://x.test/p{i}")
-                for i in range(40)
-            ),
-            video_tag_count=1, iframe_count=2,
-        )
-        payload = json.loads(agent_loop._render_observation(obs))
-        out = _win({
-            "url": obs.url, "page_title": obs.page_title,
-            "body_text": obs.body_text,
-            "interactive_elements": [
-                {"ref": e.ref, "role": e.role, "name": e.name}
-                for e in obs.interactive_elements
-            ],
-            "links": [{"text": l.text, "href": l.href} for l in obs.links],
-            "video_tag_count": obs.video_tag_count,
-            "iframe_count": obs.iframe_count,
-            "read": "",
-        })
-        assert out["body_text"] == payload["body"]
-        assert [(e["role"], e["name"]) for e in out["interactive_elements"]] == [
-            (e["role"], e["name"]) for e in payload["interactive"]
-        ]
-        assert out["links"] == payload["links"]
-
-    @pytest.mark.parametrize(
-        ("read", "block", "limit"),
-        [
-            ("snapshot", "body", agent_loop._READ_BODY_CHARS),
-            ("interactive", "interactive", agent_loop._READ_ELEMENT_LIMIT),
-            ("links", "links", agent_loop._READ_LINK_LIMIT),
-        ],
-    )
-    def test_读原语与agent投影同形(self, read, block, limit):
-        over = limit + 50
-        obs = Observation(
-            url="https://x.test", page_title="测试页",
-            body_text="字" * over if read == "snapshot" else "",
-            interactive_elements=tuple(
-                InteractiveElement(ref=f"e{i + 1}", role="link", name=f"入口{i}")
-                for i in range(over if read == "interactive" else 0)
-            ),
-            links=tuple(
-                LinkItem(text=f"条目{i}", href=f"https://x.test/p{i}")
-                for i in range(over if read == "links" else 0)
-            ),
-            read=read,
-        )
-        payload = json.loads(agent_loop._render_observation(obs))
-        out = _win({
-            "url": obs.url, "page_title": obs.page_title,
-            "body_text": obs.body_text,
-            "interactive_elements": [
-                {"ref": e.ref, "role": e.role, "name": e.name}
-                for e in obs.interactive_elements
-            ],
-            "links": [{"text": l.text, "href": l.href} for l in obs.links],
-            "read": read,
-        })
-        if block == "body":
-            assert out["body_text"] == payload["body"]
-            assert len(out["body_text"]) == limit
-        elif block == "interactive":
-            assert [(e["role"], e["name"]) for e in out["interactive_elements"]] == [
-                (e["role"], e["name"]) for e in payload["interactive"]
-            ]
-        else:
-            assert out["links"] == payload["links"]

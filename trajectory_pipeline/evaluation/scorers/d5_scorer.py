@@ -259,7 +259,7 @@ TREE_BRANCHES: frozenset[str] = frozenset(
 #:    ``("", "blocked")``——**gatekeeper 代码判定的收口分支**（方案 15
 #:    「代码层做护栏」）：agent 路径上拦截由**代码**判，**没有判断点**，
 #:    于是这三支在 agent 存档里 question 恒为空。这三条**从执行层推导**
-#:    （:data:`trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`），
+#:    （:data:`trajectory_pipeline.executor.branches.GATEKEEPER_DECIDED_BRANCHES`），
 #:    不手抄——手抄的那笔旧账是 ``questions.REGISTRY`` → 本映射漏
 #:    ``unresolved``，48 条正确结论被判成「分支走错」。
 #: 4. ``("", "blocked")`` / ``("", "broken")``——**Q-25 甲护栏（终局形态）
@@ -284,14 +284,14 @@ TREE_BRANCHES: frozenset[str] = frozenset(
 def _gatekeeper_questionless_pairs() -> tuple[tuple[str, str], ...]:
     """gatekeeper 代码判定的分支——**从执行层推导**，不手抄。
 
-    真源是 :data:`trajectory_pipeline.executor.agent_loop.GATEKEEPER_DECIDED_BRANCHES`
+    真源是 :data:`trajectory_pipeline.executor.branches.GATEKEEPER_DECIDED_BRANCHES`
     （agent 收口映射的值集）。延迟导入的理由与本模块里另外两处一致：
     ``evaluation`` → ``executor`` 这条边今天**只有**「借用一张事实表」
     这一个用途，放在模块顶部会把 import 顺序变成硬约束；而这张表
     恰恰是**执行层的知识**（哪条 Verdict 折成哪支分支），复制一份
     进来就是两处各写一个产地的事。
     """
-    from trajectory_pipeline.executor.agent_loop import (
+    from trajectory_pipeline.executor.branches import (
         GATEKEEPER_DECIDED_BRANCHES,
     )
 

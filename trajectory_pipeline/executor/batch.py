@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .agent_loop import AgentBudget
 from .archive import CredentialLeak, P1Archive
 from .browser.page_driver import DriverSessionError
 from .orchestrator import RunRecord
@@ -24,17 +23,6 @@ class BatchTask:
     persona_id: str | None = None
     run_id: str | None = None
     trajectory_id: str | None = None
-
-
-def agent_budget(steps: int | None) -> AgentBudget:
-    if steps is None:
-        return AgentBudget()
-    if steps <= 0:
-        raise ValueError(
-            f"--max-steps 必须是正数，收到 {steps!r}。0 或负数会产出"
-            "「一步都没走、看起来正常的空批」"
-        )
-    return AgentBudget(max_steps=steps, max_llm_calls=max(1, int(steps * 1.5)))
 
 
 def select_tasks(plan: LoadedPlan, limit: int | None) -> tuple[PlannedTask, ...]:

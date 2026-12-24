@@ -17,7 +17,7 @@ P0-2 **camofox tab 泄漏 ⇒ 上游配额打满**
     (a) ``CamofoxSession.close()`` 调的是**不存在**的 ``close_tab``
         （真名 ``close_page``）⇒ 每次抛 ``AttributeError`` 被吞
         ⇒ **关页从未发起**；
-    (b) ``visit`` / ``agent_visit`` 每候选开一张页**从不关**。
+    (b) ``visit`` 每候选开一张页**从不关**。
 
 ⚠️ **P0-1 的处置不许被「重新降级」**：执行层故障**必须**冒到批次层——
 批次层是**逐条**兜的（一条失败只毁那一条），而 orchestrator 里兜掉它
@@ -26,19 +26,16 @@ P0-2 **camofox tab 泄漏 ⇒ 上游配额打满**
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
 
-from trajectory_pipeline.executor.agent_loop import AgentBackend
 from trajectory_pipeline.executor.branches import RunLedger
 from trajectory_pipeline.executor.browser.page_driver import (
     DriverError,
     DriverSessionError,
 )
 from trajectory_pipeline.executor.orchestrator import Orchestrator, RunConfig
-from trajectory_pipeline.executor.steps.agent_visit import agent_visit
 from trajectory_pipeline.executor.steps.search import Candidate
 from trajectory_pipeline.executor.steps.visit import visit_site
 from trajectory_pipeline.perception.base import (
@@ -48,7 +45,6 @@ from trajectory_pipeline.perception.base import (
     Observation,
     Q,
 )
-from trajectory_pipeline.tests.fakes import FakeAgentLLM
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -271,33 +267,6 @@ class TestP0_2_每个候选的页必须关:
             "开页失败必须带 error——否则它看起来像成功开过页"
         )
 
-    async def test_agent链的页也必须关(self):
-        """**两条链都漏**（agent 链的 ``open_tab`` 同样从不 close）。
-
-        ⚠️ agent 链的站内动作**全都**落在那张页上 ⇒ 不关它等于把整段
-        站内轨迹留在上游，而上游配额是全局的。
-        """
-        driver = _FakeDriver()
-        ledger = RunLedger(task_id="T1")
-        perceptor = _ScriptedPerceptor({
-            Q.PLAYER_OK: _d(Q.PLAYER_OK, True),
-        })
-        llm = FakeAgentLLM([{"done": True, "report": {"reached": True,
-                                                      "why": "到了播放页"}}])
-        backend = AgentBackend(
-            client=llm,
-            json_of=lambda raw: json.loads(raw) if raw else None,
-        )
-        await agent_visit(
-            driver, perceptor, ledger,
-            Candidate(url=CAND_URL, text="电影", rank=1),
-            backend,
-            title="功夫",
-        )
-        assert driver.opened, "agent 链也应该开过页"
-        assert driver.closed == driver.opened, (
-            f"agent 链开过的页 {driver.opened} 没被关掉（只关了 {driver.closed}）"
-        )
 
 
 # ═══════════════════════════════════════════════════════════════════════

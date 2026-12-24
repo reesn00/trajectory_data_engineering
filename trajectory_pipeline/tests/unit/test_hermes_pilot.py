@@ -39,8 +39,8 @@ async def _visit(trace, landing=TARGET, limit=3):
     driver = AsyncMock()
     driver.observe.return_value = Observation(url=landing, page_title="影片", body_text="影片")
     pilot = SimpleNamespace(allowed_hosts={"agg.test", "video.test"}, run=AsyncMock(return_value=trace))
-    cfg = RunConfig(discovery_path="aggregator", max_referral_links=limit)
-    orch = Orchestrator(driver, None, cfg, hermes_pilot=pilot)
+    cfg = RunConfig(executor_mode="agent", discovery_path="aggregator", max_referral_links=limit)
+    orch = Orchestrator(driver, None, cfg, hermes_target=pilot, hermes_pilot=pilot)
     ledger = RunLedger(task_id="T1")
     record = RunRecord("T1", "影片", "导航", ENTRY, driver="camofox", ledger=ledger,
                        candidates=[Candidate(ENTRY, "导航", 1)])
@@ -97,4 +97,11 @@ async def test_redirect_outside_scope():
 
 def test_non_aggregator_rejected():
     with pytest.raises(ValueError, match="aggregator"):
-        Orchestrator(None, None, RunConfig(discovery_path="article"), hermes_pilot=object())
+        cfg = RunConfig(executor_mode="agent", discovery_path="article")
+        Orchestrator(None, None, cfg, hermes_target=object())
+
+
+def test_direct_rejects_aggregator_pilot():
+    with pytest.raises(ValueError, match="aggregator"):
+        Orchestrator(None, None, RunConfig(executor_mode="agent"),
+                     hermes_target=object(), hermes_pilot=object())

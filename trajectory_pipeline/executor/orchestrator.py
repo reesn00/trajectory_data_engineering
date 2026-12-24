@@ -29,12 +29,6 @@ from typing import Any, Mapping, Sequence
 
 from trajectory_pipeline.executor import actions
 from trajectory_pipeline.executor.actions import ActionStep, StepLog
-from trajectory_pipeline.executor.agent_env import collect_runtime_env, render_env_block
-from trajectory_pipeline.executor.agent_loop import (
-    AgentBudget,
-    AgentTask,
-    build_system_prompt,
-)
 from trajectory_pipeline.executor.branches import (
     RunLedger,
     SiteOutcome,
@@ -51,10 +45,6 @@ from trajectory_pipeline.executor.hermes_pilot import visit_hermes, visit_player
 from trajectory_pipeline.executor.hermes_routes import HermesRoutes, same_search_page, select_entries
 from trajectory_pipeline.executor.hermes_runtime import HermesRuntime, _allowed
 from trajectory_pipeline.executor.mode import AGENT, EXECUTOR_MODES
-from trajectory_pipeline.executor.steps import (
-    agent_intermediate,
-)
-from trajectory_pipeline.executor.steps import agent_visit as agent_visit_step
 from trajectory_pipeline.executor.steps import aggregator as aggregator_step
 from trajectory_pipeline.executor.steps import article as article_step
 from trajectory_pipeline.executor.steps import search as search_step
@@ -134,8 +124,6 @@ OBS_LINK_LIMIT = LINK_COUNT_LIMIT
 #: **读步与普通步现在同值** ⇒ 「读到的比普通步多」这件事**不再是**一条
 #: 需要解释的差异（以前是「读 200 / 普通 80」）。数字仍单列，是为了让
 #: 「这一步是读的」这件事在存档里看得见。
-#: 与 ``agent_loop._READ_ELEMENT_LIMIT`` / ``_READ_LINK_LIMIT`` 逐字对齐，
-#: 由 ``tests/unit/test_agent_loop.py`` 的常量同步测试盯住。
 OBS_READ_ELEMENT_LIMIT = ELEMENT_COUNT_LIMIT
 OBS_READ_LINK_LIMIT = LINK_COUNT_LIMIT
 #: 落盘的**元素名**裁到多少字符（``tag``/``label`` 时代的 ``label[:120]``）。
@@ -227,14 +215,14 @@ class RunConfig:
     #: B/C：每个中间页最多校验几条引荐外链。外链校验每条都要开 tab
     #: 真实访问，上限是预算控制不是语义筛选。
     max_referral_links: int = 5
-    #: None 表示未显式指定，使用 AgentBudget 默认 22 步；显式值原样落盘。
+    #: None 表示未显式指定，使用 Hermes 默认 22 步；显式值原样落盘。
     #: 调大步数时必须同步调整 per_site_timeout_s，避免超时提前收口。
     agent_max_steps: int | None = None
     hermes_wait_s: float = 180.0
     hermes_retrieval: bool = False
     #: 执行器模式（2026-10-17 方案 13 §6.1，A3-1 从私有环境变量转正为
     #: 配置字段）。``scripted`` = 固定序列（:func:`~.steps.visit.visit_site`），
-    #: ``agent`` = 站内自主导航（:func:`~.steps.agent_visit.agent_visit`）。
+    #: ``agent`` = Hermes 自主执行。
     #: 默认 ``scripted``：既有调用点零改动——「默认值不改变现状」是
     #: 加配置的第一纪律。
     #:
@@ -316,7 +304,7 @@ class RunRecord:
     discovery_path: str = "direct"
     #: **执行器模式**（2026-10-17 方案 13 §6.1，A2a 埋点）：
     #: ``scripted`` = 固定序列（:func:`~.steps.visit.visit_site`），
-    #: ``agent`` = 站内自主导航（:func:`~.steps.agent_visit.agent_visit`）。
+    #: ``agent`` = Hermes 自主执行。
     #:
     #: 与 ``discovery_path`` **同一个理由单独存一份**：它是批次级属性，
     #: 不是候选级——A/B 对比要看的是「这一整批是谁跑的」。A3-1 起
@@ -412,9 +400,7 @@ class RunRecord:
     #: 而不进存档，那切片就只剩计划文件与存档的一份人工对表——
     #: 两者一旦错位（存档重跑、计划重生成），**错位是静默的**。
     provenance: dict[str, Any] = field(default_factory=dict)
-    #: agent 执行前生成的 system prompt 全文（含运行环境块）。
-    #: 轨迹组装逐字回放此串，保证执行与最终轨迹 byte 一致。
-    #: 空串 = 历史存档或该路径未生成（组装端回退旧常量）。
+    #: 回放历史存档时使用。Hermes 提示词保存在各会话的消息中。
     system_prompt: str = ""
     #: 搜索页被反爬拦截的原因（空 = 没被拦）。
     #:
@@ -476,41 +462,9 @@ class RunRecord:
     #: ``{caller, candidate, model, latency_ms, prompt_tokens,
     #: completion_tokens, error, started_at?, question?, ts}``。
     #:
-    #: ``caller`` 封闭取值：
-    #:   - ``agent_loop`` —— 站内 agent 的每步决策（``ChatResult`` 直记）；
-    #:   - ``percept``    —— 感知层每次 ``decide`` 实际发出的 LLM 调用
-    #:     （``question`` 字段区分题目：CLASSIFY_SEARCH_LINKS / PLAYER_OK /
-    #:     IS_REACHABLE …；充分性预检短路**不发调用、不记账**）；
-    #:   - ``rationale``  —— 逐步动作前动机的撰写；
-    #:   - ``reflection`` —— 单元终局反思的撰写。
-    #:
-    #: 2026-11-05 之前**只圈 agent_loop**：感知层与 rationale 的调用只以
-    #: httpx 日志行存在，而日志不入库——「一次 run 到底问了几次模型、
-    #: 各花多久」在存档里查不到，成本分析只能靠日志时间戳猜。现在四类
-    #: caller 同账：``caller`` 区分岗位，``candidate`` 区分站点（感知层
-    #: 的判定由 orchestrator 在访问单个候选时置位），``question`` 区分
-    #: 感知题。**失败调用也记**（``error`` 非空）——「问了但没答案」与
-    #: 「压根没问」是两行不同的事实。
-    #:
-    #: 与 ``gatekeeper_events`` 同款可选字段纪律（不升 ``schema_version``）：
-    #: 老存档没有它。空 list 照落——「这次运行没问模型」（scripted 批）
-    #: 与「没这个键」在下游是两回事。
-    #:
-    #: token 数为 ``None``（不是 0）= 后端没给 usage，与「这一调用一个
-    #: token 没花」是两回事（理由见 ``llm.client._usage_of``）。
-    #:
-    #: ⚠️ ``ts`` 的粒度是**单元级**：agent 循环体不引入时间源（否则每条
-    #: 记账都是时间相关的不可测代码），由 orchestrator 在候选访问收口时
-    #: 统一加盖；搜索阶段的条目在分类/补记收口时加盖；``_seal`` 兜底给
-    #: 所有漏戳条目补一个。同一单元的各条共享一个时间戳。候选内的次序
-    #: 由 list 顺序保证，单条耗时由 ``latency_ms`` 给出——ts 要回答的只是
-    #: 「这批成本是哪段时间烧的」。超时/异常收口的候选可能带着没盖戳的
-    #: 残条落盘，那是诚实残账。
-    #:
-    #: ⚠️ ``started_at`` 只有 aux caller（percept / rationale / reflection）
-    #: 带：那是**调用发起时刻**，精确到秒，用来把并发出去的几次调用排到
-    #: 时间轴上。agent_loop 的条目不带它（循环体无时间源），要精确时序
-    #: 看 ``ts`` 与 list 顺序。
+    #: Hermes 按节点记为 hermes_retrieval、hermes_aggregator 或 hermes_player。
+    #: 感知和理由生成使用 percept、rationale、reflection，历史存档仍可含 agent_loop。
+    #: ts 是候选访问收口时间，started_at 是可选的调用发起时间。
     llm_calls: list[dict[str, Any]] = field(default_factory=list)
     #: 候选过滤记账：``{原因: 条数}``。静默剔除会让"引擎给了 50 个链接、
     #: 我们只跑了 11 个"这类损失不可见。
@@ -865,12 +819,6 @@ def _record_writer_call(
 def _stamp_llm_calls(calls: list[dict[str, Any]]) -> None:
     """给账本里**还没盖戳**的条目补 ``ts``（方案 13 §3.6，A2a-4）。
 
-    为什么不盖在循环里：``agent_loop._record`` 刻意不引入时间源——每条
-    记账都变成时间相关的不可测代码。所以 ts 由调用方在**候选访问收口时**
-    统一加盖（``RunRecord.llm_calls`` 字段 docstring 里写明的候选级粒度
-    口径：同候选各条共享一个戳，候选内次序看 list 顺序，单条耗时有
-    ``latency_ms``）。
-
     只补**缺戳**的（``setdefault``）：多个候选 sequential 共用同一个
     账本 list，先访问的候选已经盖过，重盖会把同一批条目刷成不同时间——
     账本的 ts 是该候选的成本封口时间，不是「最后一次序列化的时间」。
@@ -931,9 +879,6 @@ def _stamped_gatekeeper_events(record: "RunRecord") -> list[dict[str, Any]]:
 
     没盖的键就是没有，**不写空串**。
 
-    为什么不盖在循环里（与 :func:`_stamp_llm_calls` 同款理由）：``agent_loop``
-    刻意不引入驱动实现名的知识，事件格式在那边只有 ``stage/verdict/reason/
-    disposition`` 四栏；盖戳放在**序列化边界**，账本的生产者不参与归因。
     """
     surface = _access_surface_of(record.driver)
     blocking = {v.value for v in BLOCK_VERDICTS}
@@ -1246,41 +1191,24 @@ class Orchestrator:
         config: RunConfig | None = None,
         *,
         rationale_writer: Any = None,
-        agent_backend: Any = None,
         hermes_pilot: HermesRuntime | None = None,
         hermes_target: HermesRuntime | None = None,
     ) -> None:
-        # 两个模式的准入都在**构造期**查（:mod:`.mode` 的纪律）：
-        # 运行期才发现「没有后端」，那一批已经跑掉一半了——前面那些
-        # 候选是 scripted 还是 agent 产的，存档上回答不了。
-        # 模式的取值合法性由 RunConfig.__post_init__ 查（A3-1 起模式
-        # 的产地只有 config 一个——Orchestrator 不再收 executor_mode
-        # 关键字，两个产地等于两种真相）；这里只查「agent 必须有后端」，
-        # 那是 RunConfig 看不见注入侧、只有构造本类时才知道的事。
         self._driver = driver
         self._perceptor = perceptor
         self._cfg = config or RunConfig()
         mode = self._cfg.executor_mode
-        if hermes_target is not None and mode != AGENT:
-            raise ValueError("Hermes 目标站需要 executor_mode=agent")
-        self._hermes_target = hermes_target
-        needs_legacy = hermes_target is None or (
-            self._cfg.discovery_path != "direct" and hermes_pilot is None
-        )
-        if mode == AGENT and agent_backend is None and needs_legacy:
-            # **不静默退回 scripted**。退回的那一批在存档上写的是
-            # 'scripted'，于是「这批是 agent 批、失败了 40%」这个
-            # 结论会被读成「这批 scripted 跑得好好的」——配置错误
-            # 伪装成了一次成功的灰度，而它是所有失败里最难发现的
-            # 一种：没有任何报错，报表还挺好看。
-            raise ValueError(
-                "executor_mode=agent 但没注入 agent 后端。"
-                "要 agent 模式就先把 LLM 后端配齐（TRAJECTORY_LLM_*）；"
-                "配不齐请显式用 scripted 模式跑。"
-            )
+        if (hermes_target is not None or hermes_pilot is not None) and mode != AGENT:
+            raise ValueError("Hermes 需要 executor_mode=agent")
+        if mode == AGENT:
+            if hermes_target is None:
+                raise ValueError("executor_mode=agent 需要 Hermes 目标站运行时")
+            if self._cfg.discovery_path not in ("direct", "aggregator"):
+                raise ValueError("Hermes 仅支持 direct 和 aggregator")
+            if self._cfg.discovery_path == "aggregator" and hermes_pilot is None:
+                raise ValueError("aggregator 需要 Hermes 中间页运行时")
         self._mode = mode
-        self._agent = agent_backend
-        self._env_block = ""
+        self._hermes_target = hermes_target
         if hermes_pilot is not None and self._cfg.discovery_path != "aggregator":
             raise ValueError("Hermes 试点仅适用于 aggregator")
         self._hermes_pilot = hermes_pilot
@@ -1427,32 +1355,6 @@ class Orchestrator:
             # 两项断言的分母/判据都在这里，见 RunRecord.run_config。
             run_config=dataclasses.asdict(self._cfg),
         )
-        # 执行前采集一次宿主环境并生成整条轨迹唯一的 system prompt；
-        # 该串同时送入 agent_loop 与 P1 存档，轨迹组装逐字回放。
-        # scripted 路径与纯 Hermes 路径不调用 agent_loop，不生成（留空串，
-        # 组装端回落旧常量）——避免回放一份执行侧从未收到的提示词。
-        # Hermes 提示保存在各自的 hermes_trace.messages[0]，直搜检索会话不注入环境块。
-        self._env_block = ""
-        has_legacy_agent = (
-            self._hermes_target is None
-            or (
-                self._cfg.discovery_path != "direct"
-                and self._hermes_pilot is None
-            )
-        )
-        if self._mode == AGENT and has_legacy_agent:
-            self._env_block = render_env_block(collect_runtime_env())
-            visit_goal = record.user_prompt if record.provenance.get("task_scope") else ""
-            visit_min_urls = minimum_output_urls(
-                record.provenance.get("output_contract")
-            ) or 0
-            budget = getattr(self._agent, "budget", None) or AgentBudget()
-            record.system_prompt = build_system_prompt(
-                AgentTask(title=record.title, url="", goal=visit_goal,
-                          min_urls=visit_min_urls),
-                budget,
-                self._env_block,
-            )
         if self._hermes_pilot:
             record.run_config["intermediate_runtime"] = "hermes"
             record.run_config["hermes_intermediate_hosts"] = sorted(self._hermes_pilot.allowed_hosts)
@@ -2479,14 +2381,6 @@ class Orchestrator:
 
         单个站点超时不该拖垮整批——但**必须记账**，否则这次运行会因为
         「超时」而在样本分布里消失，变成一条看不见的损失。
-
-        ⚠️ 分派在**这里**而不是塞进 ``visit_site`` 内部：控制流里没有
-        ``if 模式`` 的分支，模式只在这一处起作用。若分派下沉到
-        ``visit_site`` 里，「scripted 基线与黄金对齐」这件事就变成了
-        一个需要额外证明的命题（它可能被 agent 路径改到）。
-
-        ⚠️ agent 模式**共用** ``per_site_timeout_s``：默认最多 33 次
-        llm_call，510s 的默认值给完整预算留出时间；超时记 unresolved。
         """
         result = visit_step.VisitResult(candidate=candidate)
         # P0-1：给感知层账本标注「这次判定属于哪个候选」。感知层自己
@@ -2509,30 +2403,6 @@ class Orchestrator:
                     ),
                     timeout=self._cfg.per_site_timeout_s,
                 )
-            if self._mode == AGENT:
-                coro = agent_visit_step.agent_visit(
-                    self._driver,
-                    self._perceptor,
-                    ledger,
-                    candidate,
-                    self._agent,
-                    max_chars=self._cfg.max_chars,
-                    title=title,
-                    goal=record.user_prompt if record.provenance.get("task_scope") else "",
-                    min_urls=minimum_output_urls(record.provenance.get("output_contract")) or 0,
-                    gatekeeper_events=record.gatekeeper_events,
-                    # §3.6 账本（A2a-4）：与事件账本同款透传——同一个
-                    # list 对象，循环往里 append，这里在收口时统一盖 ts。
-                    llm_calls=record.llm_calls,
-                    host_counts=host_counts,
-                    max_per_host=max_per_host,
-                    system_prompt=record.system_prompt or None,
-                    env_block=self._env_block,
-                )
-                visited = await asyncio.wait_for(
-                    coro, timeout=self._cfg.per_site_timeout_s
-                )
-                return visited
             return await asyncio.wait_for(
                 visit_step.visit_site(
                     self._driver,
@@ -2618,22 +2488,9 @@ class Orchestrator:
     # ── 路径 B/C：中间页遍历（2026-10-16）─────────────────────────
 
     def _intermediate_visit(self):
-        """（中间页访问器, 角色标签）——**模式在中间页链上只出现这一次**。
-
-        两条链的被调函数签名不同：agent 链**不收 ``perceptor``**（三道
-        判断题一道都不跑），scripted 链不收 ``backend``。各自配一个组装
-        方法，:meth:`_intermediate_guarded` 就只管超时与异常兜底、不碰
-        模式——把签名差异暴露到那一层，等于让「超时兜底」这个与模式
-        无关的职责背上模式的包袱。
-
-        角色只由 ``discovery_path`` 决定（两种模式同值，``role`` 是 P1
-        字段而不是模式的函数），所以它与模式无关地单独算。
-        """
         role = _INTERMEDIATE_ROLES[self._cfg.discovery_path]
         if self._hermes_pilot is not None:
             return self._intermediate_visit_hermes, role
-        if self._mode == AGENT:
-            return self._intermediate_visit_agent, role
         return self._intermediate_visit_scripted, role
 
     async def _intermediate_visit_hermes(
@@ -2654,34 +2511,6 @@ class Orchestrator:
                     trajectory_id=result.hermes_trace.get("trajectory_id"),
                 ))
             _stamp_llm_calls(record.llm_calls)
-        return result
-
-    async def _intermediate_visit_agent(
-        self, candidate: Candidate, ledger: RunLedger, record: RunRecord
-    ) -> IntermediateResult:
-        """agent 链的中间页访问的**参数组装**（模式词汇的容器之一）。"""
-        fn = (
-            agent_intermediate.visit_aggregator_agent
-            if self._cfg.discovery_path == "aggregator"
-            else agent_intermediate.visit_article_agent
-        )
-        result = await fn(
-            self._driver,
-            ledger,
-            candidate,
-            self._agent,
-            max_chars=self._cfg.max_chars,
-            max_links=self._cfg.max_referral_links,
-            engine=self._cfg.engine,
-            stats=record.candidate_filter,
-            title=record.title,
-            gatekeeper_events=record.gatekeeper_events,
-            # §3.6 账本（A2a-4）：与 ``_visit_guarded`` 同款透传 + 收口盖戳。
-            llm_calls=record.llm_calls,
-            system_prompt=record.system_prompt or None,
-            env_block=self._env_block,
-        )
-        _stamp_llm_calls(record.llm_calls)
         return result
 
     async def _intermediate_visit_scripted(

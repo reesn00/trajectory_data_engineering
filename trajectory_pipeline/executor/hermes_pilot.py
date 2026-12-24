@@ -3,10 +3,8 @@ import json
 import re
 from typing import Any
 from urllib.parse import urlsplit
-from urllib.parse import urlsplit
 
-from trajectory_pipeline.executor.agent_loop import ActionInstruction, _guarded_branch, _play_delivery
-from trajectory_pipeline.executor.branches import RunLedger
+from trajectory_pipeline.executor.branches import RunLedger, guarded_branch
 from trajectory_pipeline.executor.browser.page_driver import PageDriver
 from trajectory_pipeline.executor.gatekeeper import BLOCK_VERDICTS, FailClosed, Verdict, intercept
 from trajectory_pipeline.executor.hermes_access import BARRIERS, page_barrier, search_entry
@@ -19,6 +17,7 @@ from trajectory_pipeline.executor.steps.aggregator import (
 )
 from trajectory_pipeline.executor.steps.search import Candidate
 from trajectory_pipeline.executor.steps.visit import VisitResult, admit_landing_host, judge_player
+from trajectory_pipeline.outcomerules import reported_urls, urls_in_text
 from trajectory_pipeline.perception.base import LinkItem, Observation, Perceptor, Q
 
 
@@ -213,11 +212,23 @@ def _player_report(trace, obs, limit, minimum):
     # 中文左括号紧跟 URL 时会被现有证据校验器当成地址的一部分。
     if isinstance(report.get("why"), str):
         report["why"] = re.sub(r"(https?://[^\s（]+)（", r"\1 （", report["why"])
-    instruction = ActionInstruction(tool="done", done=True, report=report)
-    delivery = _play_delivery(instruction, obs, max(1, minimum))
-    if not delivery or not delivery.selected or not delivery.why.strip():
+    why = str(report.get("why") or "")
+    urls = reported_urls(report)
+    visible = {obs.url, *(link.href for link in obs.links or ())}
+    rows = report.get("selected")
+    if (not why.strip() or len(urls) < max(1, minimum) or obs.url not in urls
+            or not (urls | urls_in_text(why)) <= visible
+            or not isinstance(rows, (list, tuple)) or not rows):
         raise ValueError("报告缺失或引用未观察的网址")
-    return delivery.report
+    selected = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("url"), str) or row["url"] not in urls:
+            raise ValueError("报告缺失或引用未观察的网址")
+        reason = row["why"] if isinstance(row.get("why"), str) else ""
+        if not urls_in_text(reason) <= visible:
+            raise ValueError("报告缺失或引用未观察的网址")
+        selected.append({"url": row["url"], "why": reason})
+    return {"reached": True, "why": why, "selected": selected}
 
 
 async def visit_player(
@@ -285,7 +296,7 @@ async def visit_player(
         report = _player_report(trace, obs, steps, minimum)
     except (AttributeError, TypeError, ValueError, KeyError, IndexError, RuntimeError) as exc:
         reason = f"Hermes 未通过验收：{exc}"
-        branch, detail, previous = _guarded_branch(verdict, blocked)
+        branch, detail, previous = guarded_branch(verdict, blocked)
         if confirmed:
             branch, detail, previous = confirmed, f"（页面与工具回执一致，{confirmed}）", ""
         elif branch in BARRIERS:
