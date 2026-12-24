@@ -82,7 +82,7 @@ def verified_delivery(data):
 
 def verified_native_delivery(data: Path, purpose: str) -> str:
     """Restore a Hermes delivery and check its eligibility for the upload purpose."""
-    from trajectory_pipeline.common.action_summaries import VERSION
+    from trajectory_pipeline.common.action_summaries import CURRENT, VERSION
     from trajectory_pipeline.evaluation.scout.native import select_targets
     from trajectory_pipeline.evaluation.trajectory_eval.acceptance import reviewable_d5_vetoes
     from trajectory_pipeline.evaluation.trajectory_eval.report import fingerprint
@@ -152,7 +152,7 @@ def verified_native_delivery(data: Path, purpose: str) -> str:
     views = by_stage["build_native_views"]["task_views_root"]
     targets = select_targets(native.path, [tx.safe_path(data, name) for name in views.files])
     target_hashes = {r.trajectory_id: fingerprint(r.training_sample) for r in targets}
-    current = any(r.get("training_version") == VERSION
+    current = any(r.get("training_version") in (CURRENT, VERSION)
                   for r in json.loads(tx.checked(native.path / "quality.json"))["nodes"])
     if current or "target_hashes" in audit["native"] or "target_hashes" in meta:
         if audit["native"].get("target_hashes") != target_hashes or meta.get("target_hashes") != target_hashes:

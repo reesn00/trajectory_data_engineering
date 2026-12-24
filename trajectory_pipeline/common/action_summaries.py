@@ -5,7 +5,9 @@ import json
 import re
 from urllib.parse import urlsplit
 
+# v2 训练行含合成动作说明，仅按原版本重建；新批次使用 v3，不再写入合成说明。
 VERSION = "search.v2"
+CURRENT = "search.v3"
 PREFIX = "【合成动作说明】"
 
 

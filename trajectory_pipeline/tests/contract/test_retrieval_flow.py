@@ -9,7 +9,7 @@ import pytest
 from trajectory_pipeline.assembler.native import export_native
 from trajectory_pipeline.assembler.native_views import render_native_views
 from trajectory_pipeline.assembler.task_trajectory import task_view
-from trajectory_pipeline.common.action_summaries import PREFIX, restore, sample_digest
+from trajectory_pipeline.common.action_summaries import PREFIX, sample_digest
 from trajectory_pipeline.evaluation.golden_ls.exporter import render_sft_block, render_trajectory_block
 from trajectory_pipeline.evaluation.ls_bridge.exporter import ProjectionMismatch, export_trajectory_one
 from trajectory_pipeline.evaluation.scout.native import select_targets, write_native_scout
@@ -172,8 +172,9 @@ def lookup(tmp_path, monkeypatch, worker):
             assert "get_search_results" not in json.dumps(row)
             assert row["messages"][1] == original["messages"][1]
             labels = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))
-            restored = restore(row, labels["node_trace_id"], labels["action_summaries"])
-            assert restored["messages"][-len(original["messages"][4:]):] == original["messages"][4:]
+            assert PREFIX not in json.dumps(row, ensure_ascii=False)
+            assert "action_summaries" not in labels
+            assert row["messages"][-len(original["messages"][4:]):] == original["messages"][4:]
             assert labels["assistant_indices"] == [
                 i for i, msg in enumerate(row["messages"]) if msg["role"] == "assistant"
             ]
@@ -214,9 +215,11 @@ async def test_single_site(lookup, tmp_path):
     assert "get_search_results" not in json.dumps(opened)
     training = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
     label = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))
-    assert training["messages"][2]["content"].startswith(PREFIX)
-    base = restore(training, label["node_trace_id"], label["action_summaries"])
-    assert base["messages"][1:] == opened["messages"][1:]
+    assert not (training["messages"][2].get("content") or "").strip()
+    assert training["messages"][2]["content"] == opened["messages"][2]["content"]
+    assert PREFIX not in json.dumps(training, ensure_ascii=False)
+    assert "action_summaries" not in label
+    assert training["messages"][1:] == opened["messages"][1:]
     assert "先搜索" in training["messages"][0]["content"]
     assert "编排器" not in json.dumps(training, ensure_ascii=False)
     assert [tool["function"]["name"] for tool in training["tools"]] == [
@@ -498,8 +501,9 @@ async def test_offline_consumers(lookup, tmp_path):
     target, = targets
     assert target.training_sample == json.loads((folder / "training.jsonl").read_text("utf8"))
     assert PREFIX not in json.dumps(target.to_json(), ensure_ascii=False)
+    assert PREFIX not in json.dumps(target.training_sample, ensure_ascii=False)
     _, _, sample = native._node_sample(target)
-    assert any(PREFIX in r.text for r in sample.rationales)
+    assert all(PREFIX not in (r.text or "") for r in sample.rationales)
     scout = tmp_path / "scout"
     scout.mkdir()
     stats = write_native_scout(targets, scout, llm_client=None)
@@ -511,7 +515,7 @@ async def test_offline_consumers(lookup, tmp_path):
     assert "仅评估入选站点" in data["scorecard_text"]
     training = folder / "training.jsonl"
     assert json.loads(data["openai_text"]) == json.loads(training.read_text("utf8"))
-    assert PREFIX in data["openai_text"]
+    assert PREFIX not in data["openai_text"]
     assert "get_search_results" not in data["openai_text"]
     assert "编排器 → tool_call" not in data["openai_text"]
     original = training.read_bytes()

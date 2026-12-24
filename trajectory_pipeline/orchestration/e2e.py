@@ -195,27 +195,31 @@ def _evaluate(plan, out, rows, meta, client):
         samples.append(sample)
         rows.extend(check_training(sample, node, verdicts[uid], line))
         note = supervision[line - 1].get("action_summaries")
-        if note is None:
-            rows.append(finding("ENG06", "REVIEW", "历史训练行缺少说明来源，保留原始格式。", uid))
-        else:
+        if note is not None:
             notes.append(note)
-    if len(notes) != len(samples):
+    if notes and len(notes) != len(samples):
+        rows.append(finding("ENG06", "FAIL", "动作说明覆盖不完整", "supervision.jsonl"))
         return
     sidecar = out / "action_summaries.jsonl"
     write_text_atomic(sidecar, "".join(json.dumps(n, ensure_ascii=False) + "\n" for n in notes))
-    if (_rows(sidecar) != notes or _rows(folder / "training.jsonl") != samples
-            or any([i for i, m in enumerate(s["messages"]) if m.get("tool_calls")]
-                   != [v["message"] for v in n["items"]] for s, n in zip(samples, notes, strict=True))):
+    covered = not notes or all(
+        [i for i, m in enumerate(s["messages"]) if m.get("tool_calls")]
+        == [v["message"] for v in n["items"]]
+        for s, n in zip(samples, notes, strict=True))
+    if _rows(sidecar) != notes or _rows(folder / "training.jsonl") != samples or not covered:
         rows.append(finding("ENG06", "FAIL", "动作覆盖或原始内容发生变化", sidecar.name))
         return
-    count = sum(item["text"] is not None for n in notes for item in n["items"])
-    repeats = [(n["trajectory_id"], right["message"]) for n in notes
-               for left, right in zip(n["items"], n["items"][1:])
-               if left["text"] and left["text"] == right["text"]]
-    if repeats:
-        rows.append(finding("ENG06", "REVIEW", f"连续动作说明重复，请核对重试依据 {repeats}", sidecar.name))
+    if not notes:
+        rows.append(finding("ENG06", "PASS", "训练行不含合成动作说明。", sidecar.name))
     else:
-        rows.append(finding("ENG06", "PASS", f"训练行补充 {count} 条说明，原始执行记录未改动。", sidecar.name))
+        count = sum(item["text"] is not None for n in notes for item in n["items"])
+        repeats = [(n["trajectory_id"], right["message"]) for n in notes
+                   for left, right in zip(n["items"], n["items"][1:])
+                   if left["text"] and left["text"] == right["text"]]
+        if repeats:
+            rows.append(finding("ENG06", "REVIEW", f"连续动作说明重复，请核对重试依据 {repeats}", sidecar.name))
+        else:
+            rows.append(finding("ENG06", "PASS", f"训练行补充 {count} 条说明，原始执行记录未改动。", sidecar.name))
     meta.update(training_hash=fingerprint(samples), annotations_hash=fingerprint(notes))
     if meta["training_hash"] != summary["training_hash"]:
         raise ValueError("评分输入与训练样本指纹不同")

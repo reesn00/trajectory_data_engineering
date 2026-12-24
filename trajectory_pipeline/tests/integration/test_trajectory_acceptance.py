@@ -29,10 +29,13 @@ async def test_projection_checks_and_mutations(lookup, tmp_path):
     assert {r["status"] for r in check_training(sample, node, verdict, 1)} <= {"PASS", "N/A"}
     ls_preview(tmp_path, [sample])
     before = deepcopy(sample)
-    notes = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))["action_summaries"]
-    raw = restore(sample, node["trajectory_id"], notes)
-    assert enrich(raw, node["trajectory_id"]) == (sample, notes)
-    assert notes["items"] and sample == before
+    assert "合成动作说明" not in json.dumps(sample, ensure_ascii=False)
+    assert "action_summaries" not in json.loads(
+        (tmp_path / "native/supervision.jsonl").read_text("utf8"))
+    final, notes = enrich(sample, node["trajectory_id"])
+    raw = restore(final, node["trajectory_id"], notes)
+    assert raw == sample == before
+    assert notes["items"] and final != sample
     assert all(i["prior"] < i["message"] for i in notes["items"])
     sample["messages"][2]["content"] = "已有说明"
     assert enrich(sample, "id")[1]["items"][0]["source"] == "original"

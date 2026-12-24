@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from trajectory_pipeline.common.action_summaries import VERSION, restore
+from trajectory_pipeline.common.action_summaries import CURRENT, VERSION, restore
 from trajectory_pipeline.projection import restore_search_session
 
 
@@ -53,10 +53,14 @@ def training_rows(folder: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any]
             info = labels.get("search_projection")
             notes = labels.get("action_summaries")
             restored = sample
-            if row.get("training_version") == VERSION:
+            version = row.get("training_version")
+            if version == VERSION:
                 if not info or not isinstance(notes, dict):
                     raise ValueError("Missing training action summaries")
                 restored = restore(sample, trajectory_id, notes)
+            elif version == CURRENT:
+                if notes is not None:
+                    raise ValueError("Unexpected training action summaries")
             elif notes is not None or "training_version" in row:
                 raise ValueError("Unknown training version")
             if info:
