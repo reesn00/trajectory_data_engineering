@@ -15,7 +15,7 @@ from trajectory_pipeline.tests.contract.entry_audit import DIAGNOSTICS
 ROOT = Path(__file__).resolve().parents[1] / "trajectory_pipeline"
 PKG = ROOT.name
 PLUGINS = "orchestration.plugins."
-# Snapshot at c4a9838. Remove an entry when it is wired back in or retired.
+RETIRED = {"executor.agent_loop", "executor.steps.agent_visit", "executor.steps.agent_intermediate"}
 OUT_OF_SCOPE = {
     "evaluation._fail_closed_notes",
     "evaluation.scout.fail_closed",
@@ -57,21 +57,44 @@ CALLS = {
     "collection:collect.consume": ["executor.batch.execute_batch"],
     "collection:_runtime.orchestrator": [
         "executor.orchestrator.Orchestrator", "perception.factory.build_perceptor",
-        "rationale_writer=writer",
+        "rationale_writer=writer", "hermes_target=target",
+        "hermes_pilot=target if cfg.discovery_path == 'aggregator' else None",
     ],
     "executor.batch:execute_batch": ["make_orchestrator", "orch.run"],
-    "executor.orchestrator:Orchestrator.run": ["self._retrieve", "self._write_rationales(record.steps)"],
+    "executor.orchestrator:Orchestrator.run": [
+        "direct Hermes retrieval enabled", "if retrieval: return await self._retrieve(record, started)",
+        "self._write_rationales(record.steps)", "self._visit_guarded", "self._visit_intermediates",
+    ],
+    "executor.orchestrator:Orchestrator._visit_guarded": ["executor.hermes_pilot.visit_player"],
+    "executor.orchestrator:Orchestrator._visit_intermediates": ["self._intermediate_guarded"],
+    "executor.orchestrator:Orchestrator._intermediate_guarded": ["self._intermediate_visit", "visit"],
+    "executor.orchestrator:Orchestrator._intermediate_visit": ["self._intermediate_visit_hermes"],
+    "executor.orchestrator:Orchestrator._intermediate_visit_hermes": [
+        "executor.hermes_pilot.visit_hermes",
+    ],
+    "executor.hermes_pilot:visit_hermes": ["pilot.run"],
+    "executor.hermes_pilot:visit_player": [
+        "pilot.run", "executor.hermes_player.verified_playback", "executor.steps.visit.judge_player",
+    ],
     "executor.orchestrator:Orchestrator._write_rationales": ["asyncio.to_thread(self._writer)"],
     "collection_clients:make_rationale_writer.write": ["rationale.writer.write_one"],
     "executor.orchestrator:Orchestrator._retrieve": ["executor.retrieval.Retrieval", "flow.run"],
     "executor.retrieval:Retrieval.run": ["self._session", "answer_issues"],
-    "executor.retrieval:Retrieval._session": ["self.runtime.run"],
+    "executor.retrieval:Retrieval._session": [
+        "self.runtime.run", "node='retrieval'", "_handler=self.exchange",
+    ],
+    "executor.retrieval:Retrieval.exchange": ["self.recommend", "self._assess"],
+    "executor.retrieval:Retrieval._assess": [
+        "executor.hermes_player.verified_playback", "executor.steps.visit.judge_player",
+    ],
     "executor.retrieval:answer_issues": ["executor.claim_checks.claim_findings"],
     "executor.hermes_runtime:HermesRuntime.run": ["self._run_node"],
     "executor.hermes_runtime:HermesRuntime._run_node": ["self._execute"],
     "executor.hermes_runtime:HermesRuntime._execute": [
-        "asyncio.create_subprocess_exec", "executor.hermes_channel.serve_worker",
+        "asyncio.create_subprocess_exec", "_hermes_worker._serve", "executor.hermes_channel.serve_worker",
     ],
+    "executor._hermes_worker:_serve": ["executor.retrieval_worker.run_retrieval", "_run"],
+    "executor.retrieval_worker:run_retrieval": ["agent.run_conversation"],
     PLUGINS + STAGES["check_archives"]: [
         "executor.integrity.check_root", "collection.pool_matches_commit",
     ],
@@ -130,16 +153,59 @@ class _Calls(ast.NodeVisitor):
     def visit_Call(self, node):
         target = _name(node.func, self.aliases).removeprefix(PKG + ".")
         self.calls.add(target)
+        if target == "asyncio.create_subprocess_exec":
+            for flag, command in zip(node.args, node.args[1:]):
+                if (isinstance(flag, ast.Constant) and flag.value == "-c"
+                        and isinstance(command, ast.Constant) and isinstance(command.value, str)):
+                    worker = _Calls({}, self.package)
+                    worker.visit(ast.parse(command.value))
+                    if "_hermes_worker._serve" in worker.calls:
+                        self.calls.add("_hermes_worker._serve")
+        if target == "self.runtime.run" and node.args:
+            job = node.args[0]
+            if isinstance(job, ast.Call) and _name(job.func, self.aliases) == "dict":
+                for kw in job.keywords:
+                    if kw.arg in {"_handler", "node"}:
+                        self.calls.add(f"{kw.arg}={ast.unparse(kw.value)}")
         if node.args and target in {"asyncio.to_thread", "self._write_rationales"}:
             self.calls.add(f"{target}({ast.unparse(node.args[0])})")
         for kw in node.keywords:
-            if (target, kw.arg) in {("dict", "make_orchestrator"),
-                                    ("executor.orchestrator.Orchestrator", "rationale_writer"),
-                                    ("executor.orchestrator.RunConfig", "hermes_retrieval")}:
+            if (target, kw.arg) in {
+                ("dict", "make_orchestrator"),
+                ("executor.orchestrator.Orchestrator", "rationale_writer"),
+                ("executor.orchestrator.Orchestrator", "hermes_target"),
+                ("executor.orchestrator.Orchestrator", "hermes_pilot"),
+                ("executor.orchestrator.RunConfig", "hermes_retrieval"),
+            }:
                 self.calls.add(f"{kw.arg}={ast.unparse(kw.value)}")
         self.generic_visit(node)
 
+    def visit_Assign(self, node):
+        if any(isinstance(t, ast.Name) and t.id == "retrieval" for t in node.targets):
+            self.calls.discard("direct Hermes retrieval enabled")
+            value = node.value
+            if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.And):
+                terms = {ast.unparse(term) for term in value.values}
+                if {"self._cfg.hermes_retrieval", "self._hermes_target is not None",
+                        "self._cfg.discovery_path == 'direct'"} <= terms and "False" not in terms:
+                    self.calls.add("direct Hermes retrieval enabled")
+        self.generic_visit(node)
+
     def visit_If(self, node):
+        # Search failures also call _retrieve, with a stop reason. Only the normal return counts.
+        if isinstance(node.test, ast.Name) and node.test.id == "retrieval":
+            for stmt in node.body:
+                if isinstance(stmt, ast.Return):
+                    self.calls.add("if retrieval: " + ast.unparse(stmt))
+                    break
+                if isinstance(stmt, ast.Raise):
+                    break
+        if ast.unparse(node.test) == "self._hermes_pilot is not None":
+            for stmt in node.body:
+                if (isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Tuple)
+                        and stmt.value.elts):
+                    self.calls.add(_name(stmt.value.elts[0], self.aliases))
+                    break
         # A judge-only fallback must not mask removal of the default audit path.
         if isinstance(node.test, ast.Constant) or (
             isinstance(node.test, ast.Name) and node.test.id in {"TYPE_CHECKING", "use_judge"}
@@ -187,6 +253,17 @@ def _calls(tree, module, qualname):
 
 def _check(steps, trees):
     errors = []
+    for mod in sorted(RETIRED.intersection(trees)):
+        errors.append(f"retired executor restored: {mod}")
+    for mod, tree in trees.items():
+        package = _package(mod)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            for _, target, base in _imports(node, package):
+                for name in {target, base}:
+                    if name.removeprefix(PKG + ".") in RETIRED:
+                        errors.append(f"{mod}:{node.lineno} imports retired {name}")
     enabled = {s.id: s for s in steps if s.enabled}
     for key, handler in STAGES.items():
         step = enabled.get(key)
@@ -240,11 +317,15 @@ def _processing(steps, errors):
     }
 
 
+def _package(mod):
+    dotted = PKG + "." + mod
+    return dotted if (ROOT / mod.replace(".", "/")).is_dir() else dotted.rpartition(".")[0]
+
+
 def _inventory(trees, steps):
     graph = defaultdict(set)
     for mod, tree in trees.items():
-        dotted = PKG + "." + mod
-        package = dotted if (ROOT / mod.replace(".", "/")).is_dir() else dotted.rpartition(".")[0]
+        package = _package(mod)
         for node in ast.walk(tree):
             for _, target, base in _imports(node, package):
                 for path in (target, base):
@@ -283,7 +364,7 @@ def _sources(full=False):
         if rel.parts[0] in {"tests", "research", "output"}:
             continue
         mod = ".".join(rel.with_suffix("").parts).removesuffix(".__init__")
-        if mod != "__init__" and (full or mod in required):
+        if mod != "__init__" and (full or mod in required or mod in RETIRED):
             trees[mod] = ast.parse(path.read_text("utf-8-sig"), filename=str(path))
     return trees
 

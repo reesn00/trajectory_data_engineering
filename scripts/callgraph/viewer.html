@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轨迹管线 · 函数调用图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#152e3b;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer;text-align:left;border:0;background:none;padding:0}button:hover{color:#00795f;background:#ebf7f3}header{background:#112e3a;color:white;padding:22px 3vw;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:.04em}header small{color:#abd6ce}header b{font-size:23px;font-weight:550}header span{color:#c9d9df;display:block;font-size:12px}.figures{display:flex;gap:3vw}main{padding:20px 3vw;display:grid;grid-template-columns:minmax(260px,26%) minmax(0,1fr);gap:18px}aside,section{background:white;border:1px solid #dce4e9;border-radius:12px;overflow:hidden}aside{align-self:start}section{margin-bottom:14px;padding:18px}h3{font-size:14px;margin-bottom:10px}small,.muted{font-size:12px;color:#59717e}input,select{border:1px solid #cfdae2;border-radius:7px;background:white;width:100%;padding:8px;margin-bottom:8px}.filters{padding:14px;border-bottom:1px solid #dce4e9}.row{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}.list{overflow:auto;max-height:62vh}.entry{display:block;padding:10px 14px;border-bottom:1px solid #edf1f4;width:100%;overflow-wrap:anywhere}.entry.selected{box-shadow:inset 3px 0 #007b68;background:#e6f4f0}code,.mono{font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere}h2{font:600 19px/1.4 Consolas,monospace;overflow-wrap:anywhere}.pill{font-size:12px;display:inline-block;border-radius:5px;padding:3px 7px;color:#0a6657;background:#e3f3ee;margin:3px 4px 4px 0}.amber{color:#905213;background:#fff1df}.walk{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.step{padding:4px 7px;background:#eef3f7;border-radius:4px;max-width:100%}.diagram{display:grid;grid-template-columns:minmax(0,1fr) 20% minmax(0,1fr);align-items:center;gap:14px;position:relative;isolation:isolate}.center{background:#133f4c;color:#fff;text-align:center;border-radius:8px;padding:14px 7px;overflow-wrap:anywhere}.edge{padding:9px;border:1px solid #dbe5eb;border-radius:7px;width:100%;display:block;margin:6px 0;background:white;overflow-wrap:anywhere}.edge small,.entry small{display:block}.edge .mono{font-weight:bold}.edge.inferred{border-style:dashed;border-color:#85a7bd}.diagram svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}.nav{display:flex;gap:10px;font-size:12px}.nav button{color:#007561}.info{padding:0 4px 14px;color:#48616f}.status{margin:8px 0}summary{cursor:pointer}details{padding:8px 0;overflow-wrap:anywhere}details .mono{display:block;padding:3px 0}.back{font-size:12px;color:#007561;margin-bottom:8px}.back:disabled{color:#90a5ad;cursor:default}#unknown{max-height:250px;overflow:auto}
+@media(max-width:900px){main{display:block}aside{margin-bottom:15px}.list{max-height:220px}.figures{gap:14px}header b{font-size:18px}}@media(max-width:580px){.diagram{display:flex;flex-direction:column;align-items:stretch}.diagram svg{display:none}.figures{flex-wrap:wrap}.center:before{content:"当前函数 · "}}
+</style>
+<header><div><small id="config"></small><h1>轨迹管线 · 函数调用图</h1></div><div class="figures" id="stats"></div></header>
+<main>
+<aside><div class="filters">
+<input id="search" type="search" placeholder="搜索模块、类或函数名" aria-label="搜索函数">
+<select id="filter" aria-label="筛选范围"></select>
+<select id="module" aria-label="筛选模块"></select>
+<div id="count" class="muted"></div></div><div class="list" id="list"></div></aside>
+<article>
+<div class="info" id="intro"></div>
+<section><button id="back" class="back">← 上一个函数</button><h2 id="name"></h2><p id="where" class="muted mono"></p><div class="status" id="tags"></div>
+<h3>所选入口的调用路径</h3><div id="path" class="walk"></div></section>
+<section><div class="row"><h3>局部调用图</h3><small>点击节点继续追踪 · 虚线表示推断 · 灰色文字注明调用位置</small></div>
+<div class="diagram" id="diagram"><svg id="lines" aria-hidden="true"></svg><div id="up"></div><div class="center mono" id="here"></div><div id="down"></div></div></section>
+<section><h3>静态证据与待核查项</h3><div id="evidence"></div></section>
+</article></main>
+<script id="data" type="application/json">__CALLGRAPH_DATA__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent),r=data.report, stats=r.stats, $=id=>document.getElementById(id);
+const nodes=new Map(data.nodes.map(n=>[n.id,n])), incoming=new Map(),outgoing=new Map();
+function add(map,key,item){if(!map.has(key))map.set(key,[]);map.get(key).push(item)}
+for(const e of data.edges){add(incoming,e.callee,e);add(outgoing,e.caller,e)}
+const dot=(p,tag,txt,cls)=>{const x=document.createElement(tag);if(cls)x.className=cls;x.textContent=txt;p.append(x);return x};
+const split=id=>id.split(":"), statsList=[["函数",stats.functions],["当前可达",stats.reachable],["内部调用边",stats.internal_edges],["待解析调用点",stats.unresolved]];
+if(r.diff)statsList.push(["新增不可达",r.diff.newly_unreachable.length]);
+for(const [label,v] of statsList){const t=dot($("stats"),"div","");dot(t,"b",v.toLocaleString());dot(t,"span",label)}
+$("config").textContent="CALL GRAPH  /  "+r.config;
+const reachable=new Set(Object.keys(data.parents)), groups=Object.fromEntries(Object.entries(data.profiles).map(([k,v])=>[k,new Set(v)]));
+let intro="静态可达只代表存在可能路径。回调注册单列，未解析调用及不可达候选需结合运行证据核查。";
+if(r.diff)intro+=" 对比 "+r.diff.base.slice(0,9)+"，删除 "+r.diff.deleted_functions.length+" 个函数，新增 "+r.diff.added_functions.length+" 个函数。";
+if(r.runtime)intro+=" 主线程实测 "+r.runtime.observed.length+" 个符号，静态图缺少 "+r.runtime.missing_edges.length+" 对调用。";
+$("intro").textContent=intro;
+const opts=new Map();
+function option(label,ids){opts.set(label,new Set(ids));$("filter").add(new Option(label,label))}
+if(data.focus)option("查询结果",[...data.focus.members,data.focus.target].filter(Boolean));
+if(r.diff)option("新增不可达",r.diff.newly_unreachable);
+option("全部符号",nodes.keys()); option("所选入口可达",reachable); option("所有入口均不可达的函数",r.unreachable);option("无上游调用的候选",r.no_callers);
+option("含未解析调用",r.unresolved.map(t=>t.caller));option("注册的回调",data.registrations.map(t=>t.callee));
+if(r.diff){option("变化边界的调用方",r.diff.cut_edges.map(t=>t[0]));option("新增函数",r.diff.added_functions)}
+if(r.runtime){option("运行时观察到",r.runtime.observed);option("实测超出静态入口",r.runtime.outside_profile)}
+for(const [k,v] of Object.entries(groups))option(k,v);
+$("module").add(new Option("全部模块",""));
+for(const m of [...new Set(data.nodes.map(n=>split(n.id)[0]))].sort())if(m)$("module").add(new Option(m,m));
+let current,filtered=[],limit=100,historyStack=[],pages={up:0,down:0};
+function pick(id,save=true){if(!nodes.has(id))return;if(save&&current&&id!==current)historyStack.push(current);
+current=id;pages={up:0,down:0};render();list()}
+function list(){
+const terms=$("search").value.toLowerCase().split(/\s+/),group=opts.get($("filter").value),mod=$("module").value;
+filtered=data.nodes.filter(n=>group.has(n.id)&&(!mod||mod===split(n.id)[0])&&terms.every(t=>n.id.toLowerCase().includes(t)));
+$("count").textContent=filtered.length+" 个符号";const dest=$("list");dest.replaceChildren();
+for(const n of filtered.slice(0,limit)){let [m,f]=split(n.id);const b=dot(dest,"button","","entry"+(current===n.id?" selected":""));dot(b,"span",f,"mono");dot(b,"small",m+" · L"+n.line);b.onclick=()=>pick(n.id)}
+if(filtered.length>limit)dot(dest,"button","显示更多","entry").onclick=()=>{limit+=100;list()}
+if(!filtered.length)dot(dest,"div","没有匹配项","entry muted")}
+function lookup(){limit=100;list();if(filtered.length)pick(filtered[0].id);$("list").scrollTop=0}
+$("search").oninput=lookup;$("module").onchange=lookup;$("filter").onchange=lookup;
+$("back").onclick=()=>pick(historyStack.pop(),false);
+function panel(id,items,side,title){
+const box=$(id);box.replaceChildren();const row=dot(box,"div","","row");dot(row,"b",title+" "+items.length);
+const offset=pages[id]*6;
+if(items.length>6){const nav=dot(row,"span","","nav");for(const [d,l] of [[-1,"上一页"],[1,"下一页"]]){
+if(offset+d*6>=0&&offset+d*6<items.length)dot(nav,"button",l).onclick=()=>{pages[id]+=d;render()}}}
+for(const e of items.slice(offset,offset+6)){
+const k=e[side],[m,f]=split(k),b=dot(box,"button","","edge "+e.resolution);b.onclick=()=>pick(k);
+dot(b,"span",f,"mono");dot(b,"small",m);
+dot(b,"small",e.kind+" · L"+e.line+(e.selected?"":" · 其他入口"))}
+if(!items.length)dot(box,"small","无已解析调用")}
+function draw(){
+const svg=$("lines"),base=svg.getBoundingClientRect(),center=$("here").getBoundingClientRect();svg.replaceChildren();
+for(const side of ["up","down"])for(const b of $(side).querySelectorAll(".edge")){
+const a=b.getBoundingClientRect(),u=side==="up",x=(u?a.right:center.right)-base.x,y=(u?a:center).y+(u?a:center).height/2-base.y,
+X=(u?center.left:a.left)-base.x,Y=(u?center:a).y+(u?center:a).height/2-base.y;
+const line=document.createElementNS(svg.namespaceURI,"path");line.setAttribute("d","M"+x+" "+y+" C"+(x+9)+" "+y+" "+(X-9)+" "+Y+" "+X+" "+Y+" m-4 -3 l4 3 -4 3");
+line.setAttribute("stroke","#6995a3");line.setAttribute("fill","none");svg.append(line)}}
+function render(){
+const n=nodes.get(current);$("name").textContent=current;$("here").textContent=split(current)[1];$("where").textContent="trajectory_pipeline/"+n.file+":"+n.line+"  ·  "+(n.asynchronous?"async ":"")+n.kind;
+$("back").disabled=!historyStack.length;$("tags").replaceChildren();
+for(const [k,v] of Object.entries(groups))if(v.has(current)&&k!=="all")dot($("tags"),"span",k,"pill");
+if(!groups.all.has(current))dot($("tags"),"span","无已识别入口","pill amber");
+if(r.runtime?.observed.includes(current))dot($("tags"),"span","运行时观察到","pill");
+const p=$("path");p.replaceChildren();let path=[],k=current;
+while(k&&reachable.has(k)&&!path.includes(k)){path.unshift(k);k=data.parents[k]}
+if(!path.length&&r.diff?.previous_paths[current]){
+dot(p,"small","当前入口不可达，基线路径如下");path=r.diff.previous_paths[current]}
+if(!path.length)dot(p,"small","当前配置没有解析到该符号的入口路径");
+for(const id of path){if(p.childNodes.length)dot(p,"small","→");let b=dot(p,"button",split(id)[1],"step mono");b.title=id;
+if(nodes.has(id))b.onclick=()=>pick(id);else{b.disabled=true;b.classList.add("amber");b.textContent+=" (已删除)"}}
+panel("up",incoming.get(current)||[],"caller","调用方");panel("down",outgoing.get(current)||[],"callee","被调用方");
+const ev=$("evidence");ev.replaceChildren();
+const unknown=r.unresolved.filter(t=>t.caller===current).map(t=>"L"+t.line+"  "+t.expression);
+const reg=data.registrations.filter(e=>[e.caller,e.callee].includes(current)).map(e=>e.caller+" → "+e.callee+"  L"+e.line);
+const sections=[["未解析调用点",unknown],["回调注册记录",reg]];
+if(r.diff)sections.push(["对比基线后消失的相关边",r.diff.removed_edges.filter(e=>e.includes(current)).map(e=>e.join(" → "))]);
+if(r.runtime)sections.push(["实测存在、静态图未识别",r.runtime.missing_edges.filter(e=>e.includes(current)).map(e=>e.join(" → "))]);
+for(const [label,rows] of sections){const block=dot(ev,"details","");dot(block,"summary",label+" · "+rows.length);block.open=rows.length>0&&rows.length<=10;for(const s of rows)dot(block,"code",s,"mono")}
+requestAnimationFrame(draw)}
+if(!data.focus&&!r.diff?.newly_unreachable.length)$("filter").value="全部符号";
+list();pick(data.focus?.target||((r.diff?.newly_unreachable.length||data.focus)&&filtered[0]?.id)||"orchestration.cli:main");
+new ResizeObserver(draw).observe($("diagram"));
+</script></html>

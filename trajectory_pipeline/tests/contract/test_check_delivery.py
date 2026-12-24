@@ -13,18 +13,64 @@ def steps():
 
 @pytest.fixture(scope="module")
 def trees():
-    return audit._sources(full=True)
+    return audit._sources()
 
 
 def test_delivery_wiring(steps, trees):
     assert audit._check(steps, trees) == []
 
 
-def test_new_unreachable_modules(steps, trees):
+def test_new_unreachable_modules(steps):
+    trees = audit._sources(full=True)
+    assert not audit._check(steps, trees)
     inventory = audit._inventory(trees, steps)
     assert set(inventory["unreachable"]) == audit.KNOWN_UNREACHABLE
     assert set(inventory["out_of_scope"]) == audit.OUT_OF_SCOPE
     assert set(inventory["pending_review"]) == audit.KNOWN_UNREACHABLE - audit.OUT_OF_SCOPE
+
+
+def test_retired_executor_imports(steps, trees):
+    old = ast.parse("""
+from .steps import agent_visit
+from .agent_loop import run
+import trajectory_pipeline.executor.steps.agent_intermediate as intermediate
+""")
+    errors = audit._check(steps, {**trees, "executor.extra": old})
+    assert len(errors) == 3
+    assert all(any(err.endswith(name) for err in errors) for name in audit.RETIRED)
+
+
+def test_normal_retrieval_cannot_be_replaced_by_failure_paths():
+    tree = ast.parse("""
+class Orchestrator:
+    async def run(self):
+        retrieval = False
+        if retrieval:
+            return await self._retrieve(record, started, "search_failed")
+        if retrieval:
+            return await self._retrieve(record, started, "search_blocked")
+""")
+    calls = audit._calls(tree, "executor.orchestrator", "Orchestrator.run")
+    assert "self._retrieve" in calls
+    assert "direct Hermes retrieval enabled" not in calls
+    assert "if retrieval: return await self._retrieve(record, started)" not in calls
+
+
+@pytest.mark.parametrize(("module", "before", "after", "missing"), [
+    ("collection", "hermes_target=target", "hermes_target=None", "hermes_target=target"),
+    ("executor.retrieval", "_handler=self.exchange", "_handler=None", "_handler=self.exchange"),
+    ("executor.retrieval", "verified_playback(evidence,", "other(evidence,",
+     "executor.hermes_player.verified_playback"),
+    ("executor.hermes_runtime", "import _serve; _serve()", "import _serve", "_hermes_worker._serve"),
+    ("executor.orchestrator", "return self._intermediate_visit_hermes, role",
+     "return self._intermediate_visit_scripted, role", "self._intermediate_visit_hermes"),
+])
+def test_hermes_disconnect(steps, trees, module, before, after, missing):
+    source = (audit.ROOT / module.replace(".", "/")).with_suffix(".py").read_text("utf-8-sig")
+    assert before in source
+    changed = ast.parse(source.replace(before, after))
+    errors = audit._check(steps, {**trees, module: changed})
+    assert any(err.endswith(" -> " + missing) for err in errors)
 
 
 def test_native_processing(steps, trees):
