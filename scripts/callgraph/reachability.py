@@ -8,7 +8,7 @@ from .scanner import Snapshot
 from .symbols import Index
 
 DEFAULT = "collect_delivery"
-GROUPS = ("agent_delivery", "scripted_delivery", "e2e", "governance", "diagnostics", "all")
+GROUPS = ("agent_delivery", "scripted_delivery", "sdk", "e2e", "governance", "diagnostics", "all")
 ADMIN = {"orchestration.maintenance:execute", "orchestration.golden:execute"}
 NORMAL = {"orchestration.runner:execute", "orchestration.config:load", "orchestration.planner:plan",
           "orchestration.sdk:Pipeline.from_config", "orchestration.sdk:Pipeline.run"}
@@ -104,6 +104,15 @@ def analyze(snapshot: Snapshot, config: str = DEFAULT) -> Analysis:
     graph = resolver.graph
     if CLI not in graph.nodes:
         raise ValueError("Missing orchestration.cli:main")
+    # Only exported SDK methods are independent roots. Keep the batch CLI path separate.
+    package = resolver.scopes.get("orchestration:<module>")
+    sdk = set()
+    pipeline = resolver.scopes.get("orchestration.sdk:Pipeline")
+    if (package and pipeline
+            and package.imports.get("Pipeline") == "trajectory_pipeline.orchestration.sdk.Pipeline"):
+        sdk.add(pipeline.name)
+        sdk.update(key for name, key in pipeline.definitions.items()
+                   if not name.startswith("_") and key in graph.functions)
     diagnostics = {e.callee for e in graph.edges
                    if e.caller.endswith(":<module>") and e.callee.endswith(":main") and e.callee != CLI}
     admin = Entry(ADMIN)
@@ -118,11 +127,14 @@ def analyze(snapshot: Snapshot, config: str = DEFAULT) -> Analysis:
     profiles = {}
     for name in dict.fromkeys([*GROUPS, config]):
         roots = {CLI}
-        if name == "diagnostics":
+        if name == "sdk":
+            roots = sdk
+            edges = graph.edges
+        elif name == "diagnostics":
             roots = diagnostics
             edges = graph.edges
         elif name == "all":
-            roots |= diagnostics
+            roots |= diagnostics | sdk
             edges = graph.edges
         else:
             entry = groups[name] if name in groups else configs[name]

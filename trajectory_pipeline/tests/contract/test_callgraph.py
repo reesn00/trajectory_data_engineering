@@ -41,6 +41,22 @@ def test_profiles_and_hermes(current):
     assert "collection:preflight" not in path
 
 
+def test_sdk_and_batch_cli_have_separate_roots(current):
+    sdk = current.profiles["sdk"]
+    agent = current.profiles["agent_delivery"]
+    assert CLI not in sdk
+    assert {"orchestration.sdk:Pipeline.configure", "orchestration.sdk:_merge",
+            "orchestration.sdk:Pipeline.resume", "orchestration.sdk:Pipeline.retry",
+            "orchestration.sdk:Pipeline.rollback"} <= sdk - agent
+    assert sdk <= current.profiles["all"]
+    assert path_to(current.parents, "orchestration.runner:execute") == [
+        CLI, "orchestration.sdk:Pipeline.run", "orchestration.sdk:Pipeline._execute",
+        "orchestration.runner:execute",
+    ]
+    assert "orchestration.runner:execute" not in current.profiles["governance"]
+    assert "orchestration.golden:execute" not in agent
+
+
 def test_query_and_exports(current, tmp_path):
     result = query(current, "callers", "executor.hermes_player:verified_playback", 1)
     assert "executor.retrieval:Retrieval._assess" in result["direct"]

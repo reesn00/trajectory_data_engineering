@@ -102,6 +102,7 @@ if(r.runtime)sections.push(["实测存在、静态图未识别",r.runtime.missin
 for(const [label,rows] of sections){const block=dot(ev,"details","");dot(block,"summary",label+" · "+rows.length);block.open=rows.length>0&&rows.length<=10;for(const s of rows)dot(block,"code",s,"mono")}
 requestAnimationFrame(draw)}
 if(!data.focus&&!r.diff?.newly_unreachable.length)$("filter").value="全部符号";
-list();pick(data.focus?.target||((r.diff?.newly_unreachable.length||data.focus)&&filtered[0]?.id)||"orchestration.cli:main");
+const entry=r.config==="sdk"&&reachable.has("orchestration.sdk:Pipeline.run")?"orchestration.sdk:Pipeline.run":"orchestration.cli:main";
+list();pick(data.focus?.target||((r.diff?.newly_unreachable.length||data.focus)&&filtered[0]?.id)||entry);
 new ResizeObserver(draw).observe($("diagram"));
 </script></html>

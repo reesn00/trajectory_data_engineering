@@ -41,9 +41,26 @@ STAGES = {
 
 # Keep these obligations independent of the registry so a changed binding cannot approve itself.
 CALLS = {
-    "orchestration.cli:main": ["orchestration.sdk.Pipeline.from_config", "pipeline.run"],
-    "orchestration.sdk:Pipeline.run": ["self._execute"],
-    "orchestration.sdk:Pipeline._execute": ["orchestration.runner.execute"],
+    "orchestration.cli:main": [
+        "orchestration.sdk.Pipeline.from_config", "orchestration.sdk.Pipeline.list_stages",
+        "validate -> pipeline.validate", "run -> pipeline.run", "resume -> pipeline.resume",
+        "retry -> pipeline.retry", "rollback -> pipeline.rollback",
+    ],
+    "orchestration.sdk:Pipeline.from_config": ["orchestration.config.load", "cls"],
+    "orchestration.sdk:Pipeline.__init__": ["orchestration.config.from_mapping", "self._plan=plan"],
+    "orchestration.sdk:Pipeline.configure": [
+        "_merge", "orchestration.config.from_mapping", "self._plan=plan",
+    ],
+    "orchestration.sdk:Pipeline.validate": ["orchestration.runner.describe"],
+    "orchestration.sdk:Pipeline.run": ["self._execute", "dry_run=dry_run"],
+    "orchestration.sdk:Pipeline.resume": ["self._execute", "resume=True"],
+    "orchestration.sdk:Pipeline.rollback": ["self._execute", "rollback=True", "dry_run=dry_run"],
+    "orchestration.sdk:Pipeline.retry": ["orchestration.retry.retry"],
+    "orchestration.retry:retry": ["orchestration.runner.execute"],
+    "orchestration.sdk:Pipeline._execute": [
+        "orchestration.runner.execute", "orchestration.maintenance.execute",
+        "orchestration.golden.execute", "self.validate", "resume=resume",
+    ],
     "orchestration.runner:execute": ["_handler()"],
     "orchestration.runner:_handler": ["importlib.import_module", "getattr"],
     PLUGINS + STAGES["plan"]: ["taskgen.sampler.sample_tasks"],
@@ -173,6 +190,10 @@ class _Calls(ast.NodeVisitor):
             self.calls.add(f"{target}({ast.unparse(node.args[0])})")
         for kw in node.keywords:
             if (target, kw.arg) in {
+                ("self._execute", "resume"),
+                ("self._execute", "rollback"),
+                ("self._execute", "dry_run"),
+                ("orchestration.runner.execute", "resume"),
                 ("dict", "make_orchestrator"),
                 ("executor.orchestrator.Orchestrator", "rationale_writer"),
                 ("executor.orchestrator.Orchestrator", "hermes_target"),
@@ -183,6 +204,10 @@ class _Calls(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Assign(self, node):
+        if (isinstance(node.value, ast.Call)
+                and _name(node.value.func, self.aliases) == PKG + ".orchestration.planner.plan"
+                and any(ast.unparse(t) == "self._plan" for t in node.targets)):
+            self.calls.add("self._plan=plan")
         if any(isinstance(t, ast.Name) and t.id == "retrieval" for t in node.targets):
             self.calls.discard("direct Hermes retrieval enabled")
             value = node.value
@@ -194,6 +219,21 @@ class _Calls(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_If(self, node):
+        # A swapped CLI dispatch still contains every method name, but runs the wrong operation.
+        test = node.test
+        if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+                and ast.unparse(test.left) == "args.command" and isinstance(test.comparators[0], ast.Constant)):
+            command = test.comparators[0].value
+            branches = [(command, node.body)]
+            if command == "rollback":
+                branches.append(("run", node.orelse))
+            for action, body in branches:
+                if action in {"run", "resume", "retry", "rollback", "validate"}:
+                    branch = _Calls(self.aliases, self.package)
+                    for stmt in body:
+                        branch.visit(stmt)
+                    self.calls.update(f"{action} -> {name}" for name in branch.calls
+                                      if name.startswith("pipeline."))
         # Search failures also call _retrieve, with a stop reason. Only the normal return counts.
         if isinstance(node.test, ast.Name) and node.test.id == "retrieval":
             for stmt in node.body:
@@ -255,6 +295,13 @@ def _calls(tree, module, qualname):
 
 def _check(steps, trees):
     errors = []
+    package = trees.get("orchestration")
+    if not package or not any(
+        key == "Pipeline" and target == PKG + ".orchestration.sdk.Pipeline"
+        for stmt in package.body
+        for key, target, _ in _imports(stmt, PKG + ".orchestration")
+    ):
+        errors.append("orchestration: missing public Pipeline import")
     for mod in sorted(RETIRED.intersection(trees)):
         errors.append(f"retired executor restored: {mod}")
     for mod, tree in trees.items():
@@ -342,11 +389,12 @@ def _inventory(trees, steps):
     def handlers(specs):
         return {s.handler.split(":")[0].removeprefix(PKG + ".") for s in specs if s.handler}
 
-    roots = {"executor._hermes_worker", "orchestration.runner"}
+    roots = {"executor._hermes_worker", "orchestration.sdk"}
     # CLI imports optional subcommands locally. Only follow runner and selected handlers here.
     delivery = _reachable(graph, roots | handlers(s.spec for s in steps if s.enabled))
-    delivery.update({"orchestration.cli", "orchestration.sdk"})
-    all_paths = _reachable(graph, roots | handlers(SPECS) | {"orchestration.cli"} | DIAGNOSTICS)
+    delivery.add("orchestration.cli")
+    all_paths = _reachable(graph, handlers(SPECS) | {"executor._hermes_worker", "orchestration",
+                                                    "orchestration.cli"} | DIAGNOSTICS)
     incoming = set().union(*graph.values())
     unreachable = trees.keys() - all_paths
     return dict(modules=len(trees), delivery_imports=len(delivery & trees.keys()),
@@ -359,7 +407,7 @@ def _inventory(trees, steps):
 
 
 def _sources(full=False):
-    required = {key.split(":")[0] for key in CALLS}
+    required = {"orchestration"} | {key.split(":")[0] for key in CALLS}
     trees = {}
     for path in ROOT.rglob("*.py"):
         rel = path.relative_to(ROOT)

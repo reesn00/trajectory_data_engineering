@@ -16,10 +16,13 @@ uv run python -m scripts.check_callgraph --full --base HEAD~1 --out outputs/call
 |---|---|
 | agent_delivery | 标准 collect_delivery 的阶段及 Hermes 执行分支 |
 | scripted_delivery | 旧脚本链的静态对照 |
+| sdk | 从 orchestration 导出的 Pipeline 构造器与公开方法，覆盖配置、运行、恢复、重试和治理等可能路径 |
 | e2e | 验收入口，包含在线运行和离线回放的可能路径 |
 | governance | 维护及黄金集入口 |
 | diagnostics | 独立诊断模块的 main 函数 |
-| all | CLI 各子命令、配置中启用的处理器及独立诊断入口的并集，保留条件分支 |
+| all | CLI、Python SDK、配置中启用的处理器及独立诊断入口的并集，保留条件分支 |
+
+使用 `--config sdk` 查询 Python 调用方可直接进入的路径。标准生产检查仍使用 `--config collect_delivery`，从 CLI 的 run 命令追踪至 SDK 和执行器。SDK 入口不替代 CLI，因此外部能调用某个方法不会掩盖 CLI 接线丢失。对比 SDK 引入前的提交时，旧版本的 SDK 入口集合为空。
 
 `--base` 比较指定 Git 提交与工作区，包括未提交的生产源码。比较已提交的改动时，基线应指向改动之前的提交。对比依据是函数的模块和限定名。删除、重命名与仍然存在却失去入口路径的函数分开报告。匿名函数以同一作用域内的序号标识，调整顺序可能影响差分。
 

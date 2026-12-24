@@ -20,6 +20,33 @@ def test_delivery_wiring(steps, trees):
     assert audit._check(steps, trees) == []
 
 
+def test_missing_sdk_export(steps, trees):
+    errors = audit._check(steps, {**trees, "orchestration": ast.parse("")})
+    assert "orchestration: missing public Pipeline import" in errors
+
+
+@pytest.mark.parametrize(("before", "after", "missing"), [
+    ("self._plan = plan(candidate)", "plan(candidate)", "Pipeline.configure -> self._plan=plan"),
+    ("resume=True", "resume=False", "Pipeline.resume -> resume=True"),
+    ("rollback=True", "rollback=False", "Pipeline.rollback -> rollback=True"),
+    ("runner.execute(", "runner.describe(", "Pipeline._execute -> orchestration.runner.execute"),
+])
+def test_sdk_disconnect(steps, trees, before, after, missing):
+    source = ast.unparse(trees["orchestration.sdk"])
+    changed = ast.parse(source.replace(before, after))
+    errors = audit._check(steps, {**trees, "orchestration.sdk": changed})
+    assert "orchestration.sdk:" + missing in errors
+
+
+def test_swapped_cli_dispatch(steps, trees):
+    source = ast.unparse(trees["orchestration.cli"])
+    source = source.replace("pipeline.resume(", "pipeline.other(").replace(
+        "pipeline.run(", "pipeline.resume(").replace("pipeline.other(", "pipeline.run(")
+    errors = audit._check(steps, {**trees, "orchestration.cli": ast.parse(source)})
+    assert "orchestration.cli:main -> run -> pipeline.run" in errors
+    assert "orchestration.cli:main -> resume -> pipeline.resume" in errors
+
+
 def test_new_unreachable_modules(steps):
     trees = audit._sources(full=True)
     assert not audit._check(steps, trees)
