@@ -36,6 +36,8 @@ def test_sample_cannot_establish_access(text, issue):
     "其余集数是否免费尚不清楚。",
     "无法确认是否无需登录。",
     "目录共80集，其余未验证。",
+    "不能据此断定全剧每集都可免费播放。",
+    "> 单集验证 ≠ 全剧每集可播。",
 ])
 def test_preserve_scope_limits(text):
     assert not claim_findings(text, FACTS)

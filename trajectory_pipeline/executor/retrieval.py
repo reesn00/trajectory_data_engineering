@@ -25,6 +25,23 @@ def answer_urls(text: str) -> set[str]:
     return {url.rstrip(".,;!") for url in re.findall(r'https?://[^\s<>"）)\]。，、；！【】]+', text)}
 
 
+def _restore_answer_urls(answer: str, facts: list[dict]) -> str:
+    # 修正会话会重写整段回答并把日期路径的斜杠写成连字符；只在逐字符比对仅差 / 与 - 时回退为实测 URL。
+    verified = [row["url"] for row in facts if row.get("success") and row.get("url")]
+    for url in sorted(answer_urls(answer), key=len, reverse=True):
+        if url in verified:
+            continue
+        original = next((fact for fact in verified if _separator_only_diff(url, fact)), None)
+        if original:
+            answer = answer.replace(url, original)
+    return answer
+
+
+def _separator_only_diff(found: str, original: str) -> bool:
+    return len(found) == len(original) and all(
+        a == b or {a, b} == {"/", "-"} for a, b in zip(found, original))
+
+
 def answer_issues(text: str, facts: list[dict], *, check_claims: bool = True) -> list[str]:
     """Check the reply against verified playback, independently of the worker."""
     if not text.strip() or text.lstrip().startswith(("{", "[{", "~~~", "\x60\x60\x60")):
@@ -277,6 +294,6 @@ class Retrieval:
         if problems and not self.runtime.circuit_open:
             retry = await self._session(dict(candidates=[], corrections=problems, reason=reason,
                                              **_summary(self.facts)))
-            answer = self._answer(retry)
+            answer = _restore_answer_urls(self._answer(retry), self.facts)
             problems = answer_issues(answer, self.facts)
         self.state.update(answer=answer, issues=self.state["issues"] + problems)

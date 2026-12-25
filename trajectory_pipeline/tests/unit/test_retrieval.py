@@ -9,7 +9,7 @@ from trajectory_pipeline.collection import _runtime_identity
 from trajectory_pipeline.executor.hermes_player import PlayerSession, playback_progress
 from trajectory_pipeline.executor.hermes_routes import search_results
 from trajectory_pipeline.executor.orchestrator import RunConfig, RunRecord
-from trajectory_pipeline.executor.retrieval import Retrieval, answer_issues
+from trajectory_pipeline.executor.retrieval import Retrieval, _restore_answer_urls, answer_issues
 from trajectory_pipeline.executor.task_events import TaskEvents, WorkerEvents
 from trajectory_pipeline.outcomerules.seasons import episode_matches
 from trajectory_pipeline.perception.base import Decision, Observation, Q
@@ -41,6 +41,41 @@ def test_verified_query_and_path_must_be_copied_exactly():
     assert "missing_verified_episode" in answer_issues(text.replace("第1集", "第2集"), facts)
     assert "unsupported_series_access" in answer_issues(text + "全集免费。", facts)
     assert "unsupported_series_access" in answer_issues(text + "每集独立链接可点击跳转观看。", facts)
+
+
+@pytest.mark.asyncio
+async def test_correction_session_separator_typo_is_reverted_to_fact_url():
+    url = "https://video.test/2014/07/27/page?from=search&index=5"
+    mangled = url.replace("2014/07/27", "2014-07-27")
+    flow = _controller([])
+    flow.facts.append(dict(url=url, success=True))
+    answers = iter([
+        f"{url}。全集可播。",
+        f"{mangled}。仅实测第1集，其余未逐集验证，不能保证每集都能播放。",
+    ])
+    requests = []
+
+    async def run(job):
+        requests.append(job)
+        return dict(trajectory_id=f"t{len(requests)}", meta=dict(status="completed"),
+                    messages=[dict(role="assistant", content=next(answers))])
+
+    flow.runtime.run = run
+    flow.runtime.circuit_open = False
+    await flow.run()
+    assert len(requests) == 2 and requests[1]["results"]["corrections"]
+    assert mangled not in flow.state["answer"]
+    assert url in flow.state["answer"]
+    assert flow.state["issues"] == []
+
+
+def test_correction_session_does_not_rewrite_unrelated_url():
+    url = "https://video.test/2014/07/27/page?from=search&index=5"
+    facts = [dict(url=url, success=True)]
+    wrong = url.replace("/27/", "/28/")
+    text = f"{wrong}。仅实测第1集，其余未逐集验证。"
+    assert _restore_answer_urls(text, facts) == text
+    assert "unverified_url" in answer_issues(_restore_answer_urls(text, facts), facts)
 
 
 def test_reordered_search_results_keep_original_ids():
