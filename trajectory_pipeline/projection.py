@@ -36,6 +36,8 @@ from typing import Any, Mapping, Sequence
 #: 两段的对齐口径。
 ACTION_PREFIX = "[动作] "
 SEARCH_VIEW = "task-view.v4"
+LEGACY_BROWSER_DISCOVERY = "session-camofox.v1"
+BROWSER_DISCOVERY_VERSION = "session-camofox.v2"
 
 
 def retrieval_plain(messages: list[dict]) -> list[dict]:
@@ -84,7 +86,24 @@ def restore_search_session(session: dict, provenance: dict) -> dict:
     start = provenance["message_index"]
     end = start + 2 * len(calls)
     messages = session["messages"]
-    replay = messages[start:end]
+    discovery = provenance.get("browser_discovery_version")
+    if discovery == LEGACY_BROWSER_DISCOVERY:
+        # 旧版额外复制了两次用户提问和两次助手答复，只有中间的调用与回执参与配对校验。
+        reference = messages[start:start + 8]
+        if ([m["role"] for m in reference] != ["user", "assistant", "tool", "assistant"] * 2
+                or any(m.get("tool_calls") for m in reference[::4] + reference[3::4])):
+            raise ValueError("Invalid browser discovery reference")
+        end += 4
+        replay = reference[1:3] + reference[5:7] + messages[start + 8:end]
+    else:
+        replay = messages[start:end]
+    if discovery is not None:
+        prefix = [c["function"]["name"] for m in replay[:6] for c in m.get("tool_calls") or []]
+        if (discovery not in (LEGACY_BROWSER_DISCOVERY, BROWSER_DISCOVERY_VERSION)
+                or prefix != ["tool_search", "tool_describe", "search"]
+                or (discovery == BROWSER_DISCOVERY_VERSION
+                    and any(not (m.get("content") or "").strip() for m in replay[:4:2]))):
+            raise ValueError("Invalid browser discovery reference")
     ids = set()
     for action, reply in zip(replay[::2], replay[1::2], strict=True):
         call, = action["tool_calls"]
@@ -388,6 +407,8 @@ def tool_declaration_problems(
 
 __all__ = [
     "ACTION_PREFIX",
+    "BROWSER_DISCOVERY_VERSION",
+    "LEGACY_BROWSER_DISCOVERY",
     "SEARCH_VIEW",
     "retrieval_plain",
     "restore_search_session",

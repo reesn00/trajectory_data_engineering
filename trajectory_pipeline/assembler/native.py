@@ -10,6 +10,7 @@ from trajectory_pipeline.common.action_summaries import CURRENT, VERSION, enrich
 from trajectory_pipeline.common.atomic import write_json_atomic, write_text_atomic
 from trajectory_pipeline.common.runtime_env import collect_runtime_env
 from trajectory_pipeline.native_traces import check_credentials, project_run, rejection
+from trajectory_pipeline.projection import BROWSER_DISCOVERY_VERSION
 from trajectory_pipeline.sample_gate import has_native
 from trajectory_pipeline.storage.read_training import supervision_row, training_rows
 
@@ -31,7 +32,7 @@ def _audit_views(reference):
             if (isinstance(task, dict) and task.get("schema_version") == "task-trajectory.v2"
                     and isinstance(task.get("trajectory_id"), str)):
                 snapshots[task["trajectory_id"]] = (task.get("view_version"), task.get("synthesis_env"),
-                                                   task.get("training_version"))
+                                                   task.get("training_version"), task.get("browser_discovery_version"))
     return snapshots
 
 
@@ -51,17 +52,21 @@ def export_native(paths: list[Path], folder: Path, *,
         runs += 1
         task = task_record(path, run)
         if task["trajectory_id"] in snapshots:
-            version, archived_env, training_version = snapshots[task["trajectory_id"]]
+            version, archived_env, training_version, discovery = snapshots[task["trajectory_id"]]
             if training_version not in (None, "search.v1", VERSION, CURRENT):
                 raise ValueError("Unknown retrieval training version")
             if training_version:
                 task["training_version"] = training_version
+            if discovery is not None:
+                task["browser_discovery_version"] = discovery
             if version is None:
                 task.pop("view_version", None)
             elif archived_env is not None:
                 task["synthesis_env"] = archived_env
         elif "view_version" in task:
             task["training_version"] = CURRENT
+            if run.get("executor_mode") == "agent" and run.get("driver") == "camofox" and not task["fixture"]:
+                task["browser_discovery_version"] = BROWSER_DISCOVERY_VERSION
             # 批内只读一次时钟。审计必须重用首轮合成快照，否则同一份归档会产生不同字节。
             if environment is None:
                 environment = collect_runtime_env()
@@ -79,7 +84,9 @@ def export_native(paths: list[Path], folder: Path, *,
                      status=e["status"], inputs=e["inputs"])
                 for e in task["events"] if e["kind"] == "node_end"
             ]
-            expanded, provenance = project_search(task["events"], sessions, training=True)
+            expanded, provenance = project_search(
+                task["events"], sessions, training=True, discovery_version=task.get("browser_discovery_version"),
+            )
             projected = {session["session_id"]: session for session in expanded}
         for record in project_run(run, path.name):
             ctx = record["meta"]["execution"]

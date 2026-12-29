@@ -217,7 +217,10 @@ def retrieval_view(record: dict) -> dict[str, Any]:
     tid = record["trajectory_id"]
     version = record.get("view_version", "task-view.v3")
     if version == SEARCH_VIEW:
-        sessions, provenance = project_search(events, sessions, synthesis_env=record.get("synthesis_env"))
+        sessions, provenance = project_search(
+            events, sessions, synthesis_env=record.get("synthesis_env"),
+            discovery_version=record.get("browser_discovery_version"),
+        )
         final = sessions[-1]
         messages = final["messages"]
     elif version != "task-view.v3":

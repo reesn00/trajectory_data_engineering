@@ -1,10 +1,11 @@
 import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from trajectory_pipeline.assembler.search_projection import project_search
-from trajectory_pipeline.projection import restore_search_session
+from trajectory_pipeline.projection import BROWSER_DISCOVERY_VERSION, LEGACY_BROWSER_DISCOVERY, restore_search_session
 
 QUERY = "武林外传 在线观看"
 PAGE = "https://www.baidu.com/s?wd=test"
@@ -164,6 +165,70 @@ def test_unavailable_receipt_not_expanded(status):
     else:
         events[10].update(status=status, result="error")
         session["messages"][3]["content"] = "error"
-    (view,), sources = project_search(events, [session])
+    (view,), sources = project_search(events, [session], discovery_version=BROWSER_DISCOVERY_VERSION)
     assert view == session
     assert sources["one"]["reason"] and not sources["one"]["calls"]
+
+
+@pytest.mark.parametrize("version", [BROWSER_DISCOVERY_VERSION, LEGACY_BROWSER_DISCOVERY])
+def test_camofox_reference_keeps_tool_exchanges_and_original_search(version):
+    events, original = _round()
+    original["messages"][2]["content"] = "读取已有候选。"
+    (baseline,), _ = project_search(events, [original])
+    (view,), sources = project_search(events, [original], discovery_version=version)
+    info = sources["one"]
+    assert restore_search_session(view, info) == original
+    assert view["messages"][:2] == baseline["messages"][:2]
+    assert view["tools"][2:] == baseline["tools"]
+    path = Path(__file__).parents[2] / "assembler/session-camofox.json"
+    reference = json.loads(path.read_text(encoding="utf-8"))
+    assert view["tools"][:2] == reference["tools"]
+    expected = reference["messages"]
+    if version == BROWSER_DISCOVERY_VERSION:
+        expected = expected[1:3] + expected[5:7]
+        expected[0]["content"] = "先查看当前有哪些可用的浏览器工具。"
+        expected[2]["content"] = "已找到 Camofox 浏览器插件，查看它提供的全部工具及使用说明。"
+        assert [m["role"] for m in view["messages"]] == ["system", "user"] + ["assistant", "tool"] * 6 + ["assistant"]
+    end = 2 + len(expected)
+    assert view["messages"][end:] == baseline["messages"][2:]
+    copied = deepcopy(view["messages"][2:end])
+    for index, source in enumerate(expected):
+        if not source.get("tool_calls"):
+            continue
+        call, = copied[index]["tool_calls"]
+        cid = call["id"]
+        assert cid == copied[index + 1]["tool_call_id"]
+        assert info["calls"][cid]["synthetic"] and not info["calls"][cid]["source_event_ids"]
+        assert not info["calls"][cid]["trainable"]
+        original_id = expected[index + 1]["tool_call_id"]
+        assert original_id != cid
+        call["id"] = copied[index + 1]["tool_call_id"] = original_id
+    assert copied == expected
+    for index in range(2, end):
+        changed = deepcopy(view)
+        changed["messages"][index]["content"] += "!"
+        with pytest.raises(ValueError, match="projection changed"):
+            restore_search_session(changed, info)
+
+
+@pytest.mark.parametrize("training", [False, True])
+def test_camofox_reference_once_per_task_or_independent_training_row(training):
+    first, one = _round()
+    second, two = _round("two", "s2")
+    sessions, sources = project_search(first + second, [one, two], training=training,
+                                       discovery_version=BROWSER_DISCOVERY_VERSION)
+    ids = set()
+    for view, original in zip(sessions, (one, two), strict=True):
+        info = sources[view["session_id"]]
+        assert restore_search_session(view, info) == original
+        copied = [cid for cid, c in info["calls"].items() if c.get("synthetic")]
+        assert len(copied) == (2 if training or original is one else 0)
+        assert all(info["calls"][cid]["trainable"] == training for cid in copied)
+        assert not ids.intersection(copied)
+        ids.update(copied)
+
+
+def test_unknown_browser_discovery_version_rejected():
+    events, session = _round()
+    with pytest.raises(ValueError, match="Unknown browser discovery"):
+        project_search(events, [session], discovery_version="unknown")

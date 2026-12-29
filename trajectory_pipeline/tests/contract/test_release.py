@@ -54,6 +54,7 @@ def _runtime_files():
             files.update(p.relative_to(ROOT).as_posix() for p in folder.rglob("*.py"))
     files.update(p.relative_to(ROOT).as_posix() for p in CONFIGS.glob("*.yaml"))
     files.update({
+        "assembler/session-camofox.json",
         "taskgen/data/tasks.yaml", "taskgen/persona/library.yaml",
         "evaluation/scorers/在线视频场景rubric.md",
         "evaluation/scorers/Agent原生轨迹质量与真实性v2.md",

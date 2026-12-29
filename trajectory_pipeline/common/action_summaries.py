@@ -134,9 +134,13 @@ def enrich(sample: dict, uid: str) -> tuple[dict, dict]:
             continue
         call, = message["tool_calls"]
         fn = call["function"]
-        item = dict(message=i, call_id=call["id"], prior=i - 1, source="original", text=None)
+        if fn["name"] in ("tool_search", "tool_describe"):
+            continue
+        # 插入的参考会话以助手答复结尾，搜索仍以原用户任务为依据。
+        prior = 1 if fn["name"] == "search" and messages[i - 1]["role"] == "assistant" else i - 1
+        item = dict(message=i, call_id=call["id"], prior=prior, source="original", text=None)
         if not (message.get("content") or "").strip():
-            text = _describe(fn["name"], json.loads(fn["arguments"]), _observed(messages[i - 1]), title)
+            text = _describe(fn["name"], json.loads(fn["arguments"]), _observed(messages[prior]), title)
             item.update(source="action_summary.v2", text=text, had_content="content" in message,
                         before=message.get("content"))
             messages[i] = dict(message, content=PREFIX + text)

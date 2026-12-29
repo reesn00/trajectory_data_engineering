@@ -2,11 +2,17 @@
 import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from trajectory_pipeline.common.runtime_env import render_env_block
 from trajectory_pipeline.common.task_events import allowed_entry
-from trajectory_pipeline.projection import restore_search_session, search_projection_digest
+from trajectory_pipeline.projection import (
+    BROWSER_DISCOVERY_VERSION,
+    LEGACY_BROWSER_DISCOVERY,
+    restore_search_session,
+    search_projection_digest,
+)
 
 _READ = "get_search_results"
 _DESCRIPTIONS = {
@@ -195,6 +201,45 @@ def _project_session(session, worker, search):
     return dict(session, messages=projected, tools=declarations + session["tools"]), info
 
 
+def browser_reference(session_id: str, version: str = BROWSER_DISCOVERY_VERSION) -> dict:
+    """Build discovery turns from the original tool calls and matching receipts."""
+    reference = json.loads(Path(__file__).with_name("session-camofox.json").read_text(encoding="utf-8"))
+    messages = reference["messages"]
+    pairs = ((messages[1], messages[2]), (messages[5], messages[6]))
+    for action, reply in pairs:
+        call, = action["tool_calls"]
+        if call["id"] != reply["tool_call_id"]:
+            raise ValueError("Unpaired browser discovery reference")
+        key = [session_id, version, call["id"]]
+        cid = "call_discovery_" + hashlib.sha256(_json(key).encode()).hexdigest()[:24]
+        call["id"] = reply["tool_call_id"] = cid
+    if version == BROWSER_DISCOVERY_VERSION:
+        messages[1]["content"] = "先查看当前有哪些可用的浏览器工具。"
+        messages[5]["content"] = "已找到 Camofox 浏览器插件，查看它提供的全部工具及使用说明。"
+        reference["messages"] = [message for pair in pairs for message in pair]
+    elif version != LEGACY_BROWSER_DISCOVERY:
+        raise ValueError("Unknown browser discovery version")
+    return reference
+
+
+def _prepend_discovery(view, info, version):
+    reference = browser_reference(view["session_id"], version)
+    messages = reference["messages"]
+    calls = {
+        call["id"]: dict(name=call["function"]["name"], actor="orchestrator", source_event_ids=[],
+                         projected=True, synthetic=True, trainable=False)
+        for m in messages for call in m.get("tool_calls", [])
+    }
+    info["browser_discovery_version"] = version
+    info["calls"] = calls | info["calls"]
+    index = info["message_index"]
+    search = view["messages"][index]
+    if version == BROWSER_DISCOVERY_VERSION and not (search.get("content") or "").strip():
+        search = dict(search, content="使用 Camofox 浏览器搜索目标视频的在线观看地址。")
+    return dict(view, messages=view["messages"][:index] + messages + [search] + view["messages"][index + 1:],
+                tools=reference["tools"] + view["tools"])
+
+
 def _environment_suffix(env):
     if env is None:
         return ""
@@ -208,8 +253,12 @@ def _environment_suffix(env):
 
 def project_search(events: list[dict], sessions: list[dict], *,
                    synthesis_env: dict[str, str] | None = None,
+                   discovery_version: str | None = None,
                    training: bool = False) -> tuple[list[dict], dict]:
     """Expand each search once per task replay or independently for each training session."""
+    if discovery_version not in (None, LEGACY_BROWSER_DISCOVERY, BROWSER_DISCOVERY_VERSION):
+        raise ValueError("Unknown browser discovery version")
+    discovery_pending = discovery_version is not None
     suffix = _environment_suffix(synthesis_env)
     rounds, provenance, projected = {}, {}, []
     pending, worker = [], []
@@ -236,18 +285,26 @@ def project_search(events: list[dict], sessions: list[dict], *,
             if uid != event["node_id"] or uid != worker[0]["node_id"]:
                 raise ValueError("Unbound search session")
             view, info = _project_session(session, worker, rounds.get(sid))
+            has_search = any(c["name"] == "search" for c in info["calls"].values())
+            if discovery_pending and has_search:
+                view = _prepend_discovery(view, info, discovery_version)
+                discovery_pending = training
             if suffix and view["messages"] and view["messages"][0]["role"] == "system":
                 system = view["messages"][0]
                 info["system_suffix"] = suffix
                 view = dict(view, messages=[dict(system, content=system["content"] + suffix), *view["messages"][1:]])
             # 训练行独立消费，前序会话可能未入选，不能消耗掉后续会话需要的搜索事件。
-            if training and any(c["name"] == "search" for c in info["calls"].values()):
-                for call in info["calls"].values():
-                    call["trainable"] = True
+            if has_search and (training or "browser_discovery_version" in info):
                 system, *tail = view["messages"]
                 info["original_system"] = system
-                prompt = system["content"].replace("先读取已取得的搜索结果", "先搜索并观察结果页，提取候选并按授权域名过滤")
+                instruction = "先搜索并观察结果页，提取候选并按授权域名过滤"
+                if "browser_discovery_version" in info:
+                    instruction = "先查看浏览器工具及其说明，再使用 Camofox 搜索并观察结果页，提取候选并按授权域名过滤"
+                prompt = system["content"].replace("先读取已取得的搜索结果", instruction)
                 view = dict(view, messages=[dict(system, content=prompt), *tail])
+            if training and has_search:
+                for call in info["calls"].values():
+                    call["trainable"] = True
                 for tool in view["tools"][:len(info["calls"])]:
                     function = tool["function"]
                     function["description"] = function["description"].removeprefix("编排器")

@@ -26,6 +26,7 @@ dev = [
 [tool.hatch.build]
 include = [
     "/trajectory_pipeline/**/*.py",
+    "/trajectory_pipeline/assembler/session-camofox.json",
     "/trajectory_pipeline/orchestration/configs/*.yaml",
     "/trajectory_pipeline/taskgen/data/tasks.yaml",
     "/trajectory_pipeline/taskgen/persona/library.yaml",

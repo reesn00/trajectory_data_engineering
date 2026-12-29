@@ -135,7 +135,7 @@ DELIVERY_SPECS = (
 )
 SPECS = DELIVERY_SPECS + (
     StageSpec(SYNTH, "build_native", Strict, P1, {"native_root": "native_set"},
-              REVIEW, "CREATE", "REUSE", version="4", handler=BUILD + "build_native"),
+              REVIEW, "CREATE", "REUSE", version="6", handler=BUILD + "build_native"),
     StageSpec("evaluation", "native_audit", NativeAudit, P1 | {"native_root": "native_set"},
               {"report": "native_report", "events": "event_audit", "trajectories": "trajectory_audit"},
               REVIEW + ("build_native",), "CREATE", "RECONCILE",

@@ -26,6 +26,9 @@ from trajectory_pipeline.retrieval_traces import session_steps
 from trajectory_pipeline.tests.retrieval_fixture import HOSTS, OTHER, PAGE, PROMPT, SAMPLES, TITLE, URL
 from trajectory_pipeline.tests.unit.test_hermes_runtime import worker
 
+DISCOVERY = ["tool_search", "tool_describe"]
+SEARCH = ["search", "observe", "extract_candidates", "filter_candidates"]
+
 
 @pytest.fixture
 def lookup(tmp_path, monkeypatch, worker):
@@ -168,7 +171,7 @@ def lookup(tmp_path, monkeypatch, worker):
             assert metrics["training"] == 1, (tmp_path / "native/quality.json").read_text("utf8")
             row = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
             original = archive["visits"][-1]["hermes_trace"]
-            assert _calls(row)[0] == "search"
+            assert _calls(row)[:3] == DISCOVERY + ["search"]
             assert "get_search_results" not in json.dumps(row)
             assert row["messages"][1] == original["messages"][1]
             labels = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))
@@ -210,30 +213,36 @@ async def test_single_site(lookup, tmp_path):
     view = render_native_views(tmp_path / "native")["task_views/t.json"]
     assert view["schema_version"] == "task-view.v4"
     opened = view["openai"]
-    assert _calls(opened) == ["search", "observe", "extract_candidates", "filter_candidates",
-                              "recommend_candidates", "site_navigate", "verify_playback", "report_site_result"]
+    assert _calls(opened) == DISCOVERY + SEARCH + [
+        "recommend_candidates", "site_navigate", "verify_playback", "report_site_result"]
     assert "get_search_results" not in json.dumps(opened)
     training = json.loads((tmp_path / "native/training.jsonl").read_text("utf8"))
     label = json.loads((tmp_path / "native/supervision.jsonl").read_text("utf8"))
-    assert not (training["messages"][2].get("content") or "").strip()
-    assert training["messages"][2]["content"] == opened["messages"][2]["content"]
+    turns = training["messages"]
+    assert [m["role"] for m in turns] == ["system", "user"] + ["assistant", "tool"] * 10 + ["assistant"]
+    assert "浏览器工具" in turns[2]["content"]
+    assert "Camofox" in turns[4]["content"]
+    assert "Camofox" in turns[6]["content"]
+    assert json.loads(turns[3]["content"])["total_available"] == 29
+    assert len(json.loads(turns[5]["content"])["tools"]) == 10
     assert PREFIX not in json.dumps(training, ensure_ascii=False)
     assert "action_summaries" not in label
     assert training["messages"][1:] == opened["messages"][1:]
-    assert "先搜索" in training["messages"][0]["content"]
+    assert "再使用 Camofox 搜索" in training["messages"][0]["content"]
     assert "编排器" not in json.dumps(training, ensure_ascii=False)
     assert [tool["function"]["name"] for tool in training["tools"]] == [
         tool["function"]["name"] for tool in opened["tools"]
     ]
     assert opened["messages"][1] == records[0]["messages"][1]
-    assert opened["messages"][0]["content"].startswith(records[0]["messages"][0]["content"] + "\n\n轨迹合成")
+    assert opened["messages"][0]["content"].startswith(training["messages"][0]["content"] + "\n\n轨迹合成")
+    assert "先读取已取得的搜索结果" in records[0]["messages"][0]["content"]
     assert "Agent应用：Hermes Agent\n运行环境：" in records[0]["messages"][0]["content"]
     assert "Agent应用：Hermes Agent\n运行环境：" in training["messages"][0]["content"]
     assert view["messages"][0] == opened["messages"][0]
-    assert opened["messages"][10:] == records[0]["messages"][4:]
+    assert opened["messages"][14:] == records[0]["messages"][4:]
     assert view["meta"]["coverage"]["calls"] == 5
-    assert view["meta"]["coverage"]["view_calls"] == 8
-    receipt = json.loads(opened["messages"][9]["content"])
+    assert view["meta"]["coverage"]["view_calls"] == 10
+    receipt = json.loads(opened["messages"][13]["content"])
     assert receipt.pop("counts") == {"extracted": 1, "accepted": 1, "delivered": 1}
     assert receipt == json.loads(records[0]["messages"][3]["content"])
     path = tmp_path / "T001__r.json"
@@ -274,7 +283,10 @@ async def test_synthesis_environment_replays_across_hosts(lookup, tmp_path, monk
     assert opened["previous_sessions"]
     for session in [*opened["previous_sessions"], opened]:
         system = session["messages"][0]["content"]
-        assert system.startswith(retrieval_worker.SYSTEM + "\n\nAgent应用：Hermes Agent\n运行环境：")
+        if "tool_search" in _calls(session):
+            assert "再使用 Camofox 搜索" in system
+        else:
+            assert system.startswith(retrieval_worker.SYSTEM + "\n\nAgent应用：Hermes Agent\n运行环境：")
         assert system.endswith("\n\n轨迹合成时的运行环境：\n"
                           "- 系统：Windows 11\n- 平台：win32 (AMD64)\n"
                           "- 终端：PowerShell\n- 时间：2026-12-22T08:00:00+00:00\n")
@@ -313,18 +325,21 @@ async def test_legacy_rebuild_and_supervision(lookup, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_legacy_training_keeps_original_content(lookup, tmp_path):
+@pytest.mark.parametrize("version", ["search.v1", "search.v3"])
+async def test_legacy_training_keeps_original_content(lookup, tmp_path, version):
     await lookup.run()
     records = tmp_path / "native/records.jsonl"
     task = json.loads(records.read_text("utf8"))
-    task["training_version"] = "search.v1"
+    task.pop("browser_discovery_version")
+    task["training_version"] = version
     records.write_text(json.dumps(task) + "\n", "utf8")
     path = tmp_path / "T001__r.json"
     old = tmp_path / "old"
     export_native([path], old, audit_reference=records.parent)
     assert PREFIX not in (old / "training.jsonl").read_text("utf8")
     assert "action_summaries" not in (old / "supervision.jsonl").read_text("utf8")
-    assert render_native_views(old)
+    assert _calls(render_native_views(old)["views/t_openai.json"])[:4] == SEARCH
+    assert _calls(json.loads((old / "training.jsonl").read_text("utf8")))[:4] == SEARCH
     files, _ = export_native([path], tmp_path / "again", audit_reference=old)
     assert all(p.read_bytes() == (old / p.name).read_bytes() for p in files)
 
@@ -416,7 +431,7 @@ async def test_search_stopped(lookup, tmp_path, cause):
     lookup.proposals.extend([("get_search_results", {}), "搜索未完成，没有找到可验证的网址。"])
     await lookup.run()
     opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
-    assert _calls(opened) == (["search"] if cause == "search" else ["search", "observe"])
+    assert _calls(opened) == DISCOVERY + (["search"] if cause == "search" else ["search", "observe"])
     receipt = json.loads(opened["messages"][-2]["content"])
     assert receipt["finish"] and not receipt["candidates"]
     if cause == "captcha":
@@ -435,7 +450,7 @@ async def test_fallback_after_read_does_not_repeat_search(lookup, tmp_path):
     await lookup.run()
     opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
     first, second, *_ = [*opened["previous_sessions"], opened]
-    assert _calls(first) == ["search", "observe", "extract_candidates", "filter_candidates"]
+    assert _calls(first) == DISCOVERY + SEARCH
     assert _calls(second)[:2] == ["load_retrieval_context", "site_navigate"]
     assert json.loads(second["messages"][3]["content"])["authorization"]["source"] == "fallback"
 
@@ -447,7 +462,7 @@ async def test_no_candidate(lookup, tmp_path):
     archive = await lookup.run()
     assert archive["visits"] == [] and archive["retrieval"]["issues"] == []
     opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
-    assert _calls(opened) == ["search", "observe", "extract_candidates", "filter_candidates"]
+    assert _calls(opened) == DISCOVERY + SEARCH
     assert json.loads(opened["messages"][-2]["content"])["reason"] == "no_candidates"
     row = evaluate_runs({"test.json": archive}).model_metrics["native"]["runs"][0]
     assert not row["business_success"] and row["answer_quality"]["complete"]
@@ -472,8 +487,8 @@ async def test_failure_requires_new_grant(lookup, refill, tmp_path):
     assert archive["retrieval"]["issues"] == []
     assert OTHER in archive["retrieval"]["answer"]
     opened = render_native_views(tmp_path / "native")["views/t_openai.json"]
-    assert _calls(opened["previous_sessions"][0])[:4] == [
-        "search", "observe", "extract_candidates", "filter_candidates"]
+    assert _calls(opened["previous_sessions"][0])[:6] == DISCOVERY + SEARCH
+    assert "tool_search" not in _calls(opened)
     if refill:
         assert _calls(opened)[:3] == ["search", "observe", "filter_candidates"]
         assert "engine" not in json.loads(opened["messages"][2]["tool_calls"][0]["function"]["arguments"])
@@ -521,7 +536,7 @@ async def test_offline_consumers(lookup, tmp_path):
     original = training.read_bytes()
     try:
         changed = json.loads(original)
-        changed["messages"][9]["content"] = "{}"
+        changed["messages"][13]["content"] = "{}"
         training.write_text(json.dumps(changed), encoding="utf8")
         with pytest.raises(ProjectionMismatch, match="training.jsonl"):
             export_trajectory_one(record, "quarantine", task_views_root=tmp_path)
@@ -532,12 +547,13 @@ async def test_offline_consumers(lookup, tmp_path):
     assert "编排器 → tool_call" in sample and "训练样本见 native/training.jsonl" in sample
     sessions = [*view["openai"]["previous_sessions"], view["openai"]]
     assert sum(_calls(s).count("search") for s in sessions) == 1
-    assert _calls(sessions[1])[:4] == ["search", "observe", "extract_candidates", "filter_candidates"]
-    assert json.loads(sessions[1]["messages"][9]["content"])["authorization"]["url"] == URL
+    assert _calls(sessions[1])[:6] == DISCOVERY + SEARCH
+    assert json.loads(sessions[1]["messages"][13]["content"])["authorization"]["url"] == URL
     if len(sessions) > 2:
         assert _calls(sessions[-1]) == ["load_retrieval_context"]
         assert json.loads(sessions[-1]["messages"][3]["content"])["corrections"]
-    view["openai"]["messages"][2]["tool_calls"][0]["id"] = "changed"
+    first_call = next(m["tool_calls"][0] for m in view["openai"]["messages"] if m.get("tool_calls"))
+    first_call["id"] = "changed"
     path.write_text(json.dumps(view), encoding="utf8")
     with pytest.raises(ProjectionMismatch):
         export_trajectory_one(record, "quarantine", task_views_root=tmp_path)

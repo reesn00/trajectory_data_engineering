@@ -27,6 +27,16 @@ async def test_projection_checks_and_mutations(lookup, tmp_path):
     prompt = node["messages"][0]["content"]
     assert valid_system(prompt.rstrip()) and not valid_system(prompt + "more instructions")
     assert {r["status"] for r in check_training(sample, node, verdict, 1)} <= {"PASS", "N/A"}
+    for index in range(2, 6):
+        changed = deepcopy(sample)
+        changed["messages"][index]["content"] += "!"
+        assert any(r["code"] == "H04" and r["status"] == "FAIL"
+                   for r in check_training(changed, node, verdict, 1))
+    for role in ("user", "assistant"):
+        changed = deepcopy(sample)
+        changed["messages"].insert(4, {"role": role, "content": "camofox全部工具列出"})
+        assert any(r["code"] == "H04" and r["status"] == "FAIL"
+                   for r in check_training(changed, node, verdict, 1))
     ls_preview(tmp_path, [sample])
     before = deepcopy(sample)
     assert "合成动作说明" not in json.dumps(sample, ensure_ascii=False)
@@ -37,11 +47,12 @@ async def test_projection_checks_and_mutations(lookup, tmp_path):
     assert raw == sample == before
     assert notes["items"] and final != sample
     assert all(i["prior"] < i["message"] for i in notes["items"])
-    sample["messages"][2]["content"] = "已有说明"
+    assert final["messages"][2:6] == sample["messages"][2:6]
+    sample["messages"][6]["content"] = "已有说明"
     assert enrich(sample, "id")[1]["items"][0]["source"] == "original"
     sample["messages"][-1]["content"] = "替换答案"
-    sample["messages"][3]["tool_call_id"] = "unknown"
-    sample["messages"][4]["tool_calls"][0]["function"]["arguments"] = '{"unexpected": 1}'
+    sample["messages"][7]["tool_call_id"] = "unknown"
+    sample["messages"][8]["tool_calls"][0]["function"]["arguments"] = '{"unexpected": 1}'
     sample["messages"][0]["content"] = "无环境"
     failed = {r["code"] for r in check_training(sample, node, verdict, 1) if r["status"] == "FAIL"}
     assert {"H03", "H04", "H05", "H06"} <= failed

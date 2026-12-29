@@ -6,11 +6,16 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, SchemaError
 
 from trajectory_pipeline.assembler.native_views import task_views
+from trajectory_pipeline.assembler.search_projection import browser_reference
 from trajectory_pipeline.common.atomic import write_json_atomic
 from trajectory_pipeline.evaluation.ls_bridge.exporter import export_trajectory_one
 from trajectory_pipeline.evaluation.scout.native import select_targets, write_native_scout
 from trajectory_pipeline.evaluation.trajectory_eval.rubric_v2 import _environment
-from trajectory_pipeline.projection import tool_declaration_problems
+from trajectory_pipeline.projection import (
+    BROWSER_DISCOVERY_VERSION,
+    LEGACY_BROWSER_DISCOVERY,
+    tool_declaration_problems,
+)
 
 from .report import finding
 
@@ -42,9 +47,21 @@ def check_training(sample: dict, node: dict, verdict: dict, line: int) -> list[d
     errors["H03"].extend(_environment(messages[0]["content"])["reasons"])
     if items["B1"]["score"] != 5:
         errors["H06"].append(f'原始参数 {items["B1"]["messages"]}')
+    reference_text = set()
+    if "tool_search" in schemas or "tool_describe" in schemas:
+        version = LEGACY_BROWSER_DISCOVERY if messages[2].get("role") == "user" else BROWSER_DISCOVERY_VERSION
+        reference = browser_reference(node["trajectory_id"], version)
+        turns = reference["messages"]
+        if messages[2:2 + len(turns)] != turns or tools[:len(reference["tools"])] != reference["tools"]:
+            errors["H04"].append("浏览器工具参考会话或声明与原件不同")
+        elif version == LEGACY_BROWSER_DISCOVERY:
+            # 仅旧版整段复制的问答需要例外，当前格式的每一轮都必须通过常规配对校验。
+            reference_text = {i for i, m in enumerate(turns, 2) if m["role"] != "tool" and not m.get("tool_calls")}
     seen = set()
     pending = None
     for i, msg in enumerate(messages):
+        if i in reference_text:
+            continue
         role = msg.get("role")
         expected = ("system" if i == 0 else "user" if i == 1 else
                     "tool" if pending is not None else "assistant")
